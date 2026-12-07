@@ -617,12 +617,9 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
     customQuestionDao.deleteCustomQuestion(entity.id)
     val remaining = customQuestionDao.getCustomQuestionsOnce()
     remaining.forEach { custom ->
-      val sameSanitized =
-        custom.id.startsWith("q_") &&
-          QuestionExportEngine.sanitizeQuestionId(custom.prompt) == entity.id
       if (
         customQuestionMatchesSynced(custom, entity) &&
-          (custom.id == entity.id || sameSanitized)
+          (custom.id == entity.id || custom.id.startsWith("q_"))
       ) {
         customQuestionDao.deleteCustomQuestion(custom.id)
       }
@@ -648,8 +645,7 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
       val matchingSynced =
         syncedById[custom.id]
           ?: if (custom.id.startsWith("q_")) {
-            val sanitized = QuestionExportEngine.sanitizeQuestionId(custom.prompt)
-            if (sanitized.isNotBlank()) syncedById[sanitized] else null
+            allSynced.firstOrNull { customQuestionMatchesSynced(custom, it) }
           } else {
             null
           }

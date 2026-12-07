@@ -7,6 +7,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -3835,4 +3836,123 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("admin_inline_publish_error_banner").assertIsDisplayed()
   }
+
+  @Test
+  fun `custom question editor keeps save and cancel buttons above 3-button navigation bar insets`() {
+    var hostView: android.view.View? = null
+    var savedCount = 0
+    var dismissCount = 0
+
+    composeTestRule.setContent {
+      hostView = androidx.compose.ui.platform.LocalView.current
+      androidx.compose.foundation.layout.Box(
+        modifier =
+          androidx.compose.ui.Modifier.requiredSize(360.dp, 640.dp)
+            .testTag("simulated_phone_root")
+      ) {
+        com.example.ui.CustomQuestionEditorDialog(
+          initialQuestion = null,
+          defaultMode = com.example.model.ChallengeMode.PRE_K,
+          onSave = { _, _ -> savedCount++ },
+          onDismiss = { dismissCount++ },
+        )
+      }
+    }
+
+    composeTestRule.waitForIdle()
+    val bottomNavPx = with(composeTestRule.density) { 56.dp.roundToPx() }
+    val simulatedInsets =
+      androidx.core.view.WindowInsetsCompat.Builder()
+        .setInsets(
+          androidx.core.view.WindowInsetsCompat.Type.navigationBars(),
+          androidx.core.graphics.Insets.of(0, 0, 0, bottomNavPx),
+        )
+        .build()
+    composeTestRule.runOnUiThread {
+      val targetView = hostView!!
+      androidx.core.view.ViewCompat.dispatchApplyWindowInsets(targetView, simulatedInsets)
+    }
+    composeTestRule.waitForIdle()
+
+    val rootBounds =
+      composeTestRule.onNodeWithTag("simulated_phone_root").fetchSemanticsNode().boundsInRoot
+    val saveBounds =
+      composeTestRule.onNodeWithTag("question_save_button").fetchSemanticsNode().boundsInRoot
+    val navBarTop = rootBounds.bottom - bottomNavPx
+    assertTrue(
+      "Expected Save button bottom (${saveBounds.bottom}) to stay above 3-button nav bar top ($navBarTop)",
+      saveBounds.bottom <= navBarTop,
+    )
+    assertEquals(0, dismissCount)
+  }
+
+  @Test
+  fun `multiple custom questions with identical prompt publish to distinct github paths without overwriting`() =
+    kotlinx.coroutines.test.runTest {
+      val q1 =
+        com.example.model.CustomQuestion(
+          id = "",
+          prompt = "Find the missing letter!",
+          clueItems = listOf("🐱", "C", "?", "T"),
+          correctAnswer = "A",
+          wrongAnswers = listOf("E", "I", "O"),
+          questionType = "Find the missing letter",
+        )
+      val q2 =
+        com.example.model.CustomQuestion(
+          id = "",
+          prompt = "Find the missing letter!",
+          clueItems = listOf("🐸", "F", "?", "G"),
+          correctAnswer = "RO",
+          wrongAnswers = listOf("RA", "LO", "RI"),
+          questionType = "Find the missing letter",
+        )
+      val legacyQ1 = q1.copy(id = "q_1001")
+      val legacyQ2 =
+        com.example.model.CustomQuestion(
+          id = "q_1002",
+          prompt = "Find the missing letter!",
+          clueItems = listOf("🦇", "B", "?", "T"),
+          correctAnswer = "A",
+          wrongAnswers = listOf("E", "U", "O"),
+          questionType = "Find the missing letter",
+        )
+
+      val id1 = com.example.engine.QuestionExportEngine.buildUniqueQuestionId(q1)
+      val id2 = com.example.engine.QuestionExportEngine.buildUniqueQuestionId(q2, existingIds = setOf(id1))
+      assertTrue(id1.startsWith("find_the_missing_lette_a_"))
+      assertTrue(id2.startsWith("find_the_missing_lette_ro_"))
+      assertTrue(id1 != id2)
+
+      val publishedPaths = mutableListOf<String>()
+      listOf(legacyQ1, legacyQ2).forEach { q ->
+        val res =
+          com.example.engine.RemoteCatalogSyncEngine.publishQuestionToGitHub(
+            sourceUrl = "https://github.com/loptienm/NumberByColor.git",
+            token = "github_pat_example",
+            question = q,
+            targetFolder = "pages",
+            httpRequest = { method, url, _, _ ->
+              when (method) {
+                "GET" -> com.example.engine.HttpResponse(404, "")
+                "PUT" -> {
+                  publishedPaths.add(url.substringAfter("/contents/"))
+                  com.example.engine.HttpResponse(
+                    201,
+                    """{"content":{"sha":"sha_${publishedPaths.size}"}}""",
+                  )
+                }
+                else -> com.example.engine.HttpResponse(405, "")
+              }
+            },
+          )
+        assertTrue(res.success)
+      }
+      assertEquals(2, publishedPaths.distinct().size)
+      assertTrue(publishedPaths.all { it.startsWith("pages/questions/find_the_missing_lette_a_") && it.endsWith(".question.json") })
+
+      // Re-publishing an already-assigned ID keeps its exact path for in-place updates
+      val existingSynced = q1.copy(id = id1, version = 2, isCustom = true)
+      assertEquals(id1, com.example.engine.QuestionExportEngine.resolvePublishQuestionId(existingSynced))
+    }
 }

@@ -333,12 +333,13 @@ fun SettingsScreen(
       "$selectedAvatar ${name.ifBlank { profile.name }} • $activeLevelName"
     }
 
-  Column(
-    modifier =
-      Modifier.fillMaxSize()
-        .background(Brush.linearGradient(colors = listOf(SkyTint, BlossomTint)))
-        .testTag("settings_screen"),
-  ) {
+  Box(modifier = Modifier.fillMaxSize()) {
+    Column(
+      modifier =
+        Modifier.fillMaxSize()
+          .background(Brush.linearGradient(colors = listOf(SkyTint, BlossomTint)))
+          .testTag("settings_screen"),
+    ) {
     Surface(color = Color.White.copy(alpha = 0.90f), shadowElevation = 3.dp) {
       Row(
         modifier =
@@ -843,6 +844,7 @@ fun SettingsScreen(
       onVerifyPin = { false },
       onDismiss = { showChangePinDialog = false },
     )
+  }
   }
 }
 

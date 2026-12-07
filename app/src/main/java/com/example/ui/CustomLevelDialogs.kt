@@ -1,16 +1,22 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -48,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -55,8 +62,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.engine.LevelExportEngine
 import com.example.model.CustomEducationLevel
@@ -372,20 +377,31 @@ fun CustomLevelEditorDialog(
   val keyboardController = LocalSoftwareKeyboardController.current
   val descFocus = remember { FocusRequester() }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
+  BackHandler(onBack = onDismiss)
+  Box(modifier = Modifier.fillMaxSize()) {
+    Box(
       modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp)
-          .widthIn(max = 500.dp)
-          .testTag("custom_level_editor_dialog"),
-      shape = RoundedCornerShape(24.dp),
-      color = Color.White,
-      border = BorderStroke(3.dp, BorderSoft),
+        Modifier.fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.54f))
+          .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+    )
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .safeDrawingPadding()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+      contentAlignment = Alignment.Center,
     ) {
+      Surface(
+        modifier =
+          Modifier.fillMaxWidth()
+            .widthIn(max = 500.dp)
+            .pointerInput(Unit) { detectTapGestures {} }
+            .testTag("custom_level_editor_dialog"),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White,
+        border = BorderStroke(3.dp, BorderSoft),
+      ) {
       Column(modifier = Modifier.padding(18.dp)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -542,5 +558,6 @@ fun CustomLevelEditorDialog(
         }
       }
     }
+  }
   }
 }

@@ -1244,10 +1244,7 @@ object RemoteCatalogSyncEngine {
           message = "Sync URL must point to a GitHub repository",
         )
 
-    val cleanId =
-      QuestionExportEngine.sanitizeQuestionId(question.id).ifBlank {
-        QuestionExportEngine.sanitizeQuestionId(question.prompt).ifBlank { "q_$nowMs" }
-      }
+    val cleanId = QuestionExportEngine.resolvePublishQuestionId(question)
     val baseFolder =
       if (source.subPath.isNotBlank()) source.subPath.trim('/')
       else targetFolder.trim('/')

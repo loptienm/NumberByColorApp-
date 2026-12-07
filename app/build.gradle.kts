@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.colorpop.kxmrqt"
     minSdk = 24
     targetSdk = 36
-    versionCode = 21
-    versionName = "21.0"
+    versionCode = 26
+    versionName = "26.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -4,6 +4,8 @@ import com.example.model.ChallengeMode
 import com.example.model.CustomQuestion
 import com.example.model.PracticeTopic
 import com.example.model.safeTruncateForEmoji
+import java.security.MessageDigest
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -14,7 +16,97 @@ object QuestionExportEngine {
   private const val SCHEMA_VERSION = 2
 
   fun sanitizeQuestionId(raw: String): String =
-    raw.trim().lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(40)
+    raw.trim().lowercase().replace(Regex("[^a-z0-9_-]+"), "_").trim('_').take(56)
+
+  private fun shortHexHash(seed: String): String {
+    return try {
+      val digest = MessageDigest.getInstance("SHA-256").digest(seed.toByteArray(Charsets.UTF_8))
+      buildString(6) {
+        for (i in 0 until 3) {
+          val hex = (digest[i].toInt() and 0xFF).toString(16).padStart(2, '0')
+          append(hex)
+        }
+      }
+    } catch (_: Throwable) {
+      (seed.hashCode().toUInt().toString(16)).padStart(6, '0').take(6)
+    }
+  }
+
+  /**
+   * Builds a human-readable, collision-free question ID (used both locally and as the GitHub
+   * `<id>.question.json` filename) by combining prompt/type, answer/clue slug, and a short 6-hex
+   * hash so multiple questions with the same prompt preset never overwrite each other.
+   */
+  fun buildUniqueQuestionId(
+    question: CustomQuestion,
+    existingIds: Set<String> = emptySet(),
+    suffixSeed: String = UUID.randomUUID().toString(),
+  ): String {
+    val promptSlug =
+      sanitizeQuestionId(question.prompt.ifBlank { question.effectiveQuestionType() }).take(22).trim('_')
+    val answerSlug = sanitizeQuestionId(question.correctAnswer).take(14).trim('_')
+    val clueSlug =
+      if (answerSlug.isBlank()) {
+        sanitizeQuestionId(question.clueItems.joinToString("_")).take(14).trim('_')
+      } else {
+        ""
+      }
+    val readableBase =
+      listOf(promptSlug, answerSlug, clueSlug)
+        .filter { it.isNotBlank() }
+        .joinToString("_")
+        .ifBlank { "question" }
+        .take(38)
+        .trim('_')
+
+    val contentBasis =
+      listOf(
+        question.prompt.trim(),
+        question.clueItems.joinToString(","),
+        question.correctAnswer.trim(),
+        question.wrongAnswers.joinToString(","),
+      ).joinToString("|")
+
+    var attempt = 0
+    while (true) {
+      val hash = shortHexHash("$contentBasis|$suffixSeed|$attempt")
+      val candidate = "${readableBase}_$hash".take(56).trim('_')
+      if (candidate !in existingIds) {
+        return candidate
+      }
+      attempt++
+    }
+  }
+
+  /**
+   * Preserves existing non-legacy question IDs (so edits bump version on the same GitHub file)
+   * while assigning unique content-scoped IDs to legacy `q_...` or blank drafts instead of
+   * collapsing them onto `sanitizeQuestionId(prompt)`.
+   */
+  fun resolvePublishQuestionId(
+    question: CustomQuestion,
+    existingIds: Set<String> = emptySet(),
+  ): String {
+    val rawId = question.id.trim()
+    if (rawId.isNotBlank() && !rawId.startsWith("q_")) {
+      val cleaned = sanitizeQuestionId(rawId)
+      if (cleaned.isNotBlank()) return cleaned
+    }
+    val legacySeed =
+      listOf(
+        rawId,
+        question.clueItems.joinToString(","),
+        question.wrongAnswers.joinToString(","),
+        question.levels.joinToString(",") { it.key },
+        question.topics.joinToString(",") { it.key },
+        question.customLevelIds.joinToString(","),
+      ).joinToString("|")
+    return buildUniqueQuestionId(
+      question = question,
+      existingIds = existingIds,
+      suffixSeed = legacySeed,
+    )
+  }
 
   fun isQuestionJson(rawJson: String): Boolean {
     val trimmed = rawJson.trimStart()

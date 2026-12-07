@@ -1404,8 +1404,10 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val base = editingExisting
     val resolvedId =
       base?.id
-        ?: QuestionExportEngine.sanitizeQuestionId(cleanPrompt)
-          .let { slug -> if (slug.isNotBlank() && allQuestions.value.none { it.id == slug }) slug else "q_${System.currentTimeMillis()}" }
+        ?: QuestionExportEngine.buildUniqueQuestionId(
+          question = question.copy(prompt = cleanPrompt, correctAnswer = cleanCorrect, wrongAnswers = cleanWrong),
+          existingIds = allQuestions.value.mapTo(mutableSetOf()) { it.id },
+        )
     val nextVersion =
       if (base != null && !base.isCustom) {
         (base.version + 1).coerceAtLeast(2)
@@ -1471,11 +1473,10 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     }
 
     val publishId =
-      if (question.id.startsWith("q_")) {
-        QuestionExportEngine.sanitizeQuestionId(question.prompt).ifBlank { question.id }
-      } else {
-        question.id
-      }
+      QuestionExportEngine.resolvePublishQuestionId(
+        question = question,
+        existingIds = allQuestions.value.filter { it.id != question.id }.mapTo(mutableSetOf()) { it.id },
+      )
     val questionToPublish = if (publishId != question.id) question.copy(id = publishId) else question
 
     viewModelScope.launch {
@@ -1573,11 +1574,10 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           )
         }
         val publishId =
-          if (q.id.startsWith("q_")) {
-            QuestionExportEngine.sanitizeQuestionId(q.prompt).ifBlank { q.id }
-          } else {
-            q.id
-          }
+          QuestionExportEngine.resolvePublishQuestionId(
+            question = q,
+            existingIds = allQuestions.value.filter { it.id != q.id }.mapTo(mutableSetOf()) { it.id },
+          )
         val qToPublish = if (publishId != q.id) q.copy(id = publishId) else q
         val result =
           try {
@@ -2014,11 +2014,10 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           )
         }
         val publishId =
-          if (q.id.startsWith("q_")) {
-            QuestionExportEngine.sanitizeQuestionId(q.prompt).ifBlank { q.id }
-          } else {
-            q.id
-          }
+          QuestionExportEngine.resolvePublishQuestionId(
+            question = q,
+            existingIds = allQuestions.value.filter { it.id != q.id }.mapTo(mutableSetOf()) { it.id },
+          )
         val qToPublish = if (publishId != q.id) q.copy(id = publishId) else q
         val result =
           try {

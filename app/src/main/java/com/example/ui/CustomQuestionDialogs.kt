@@ -1,19 +1,23 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -64,6 +68,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -76,8 +81,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.engine.QuestionExportEngine
 import com.example.model.ChallengeMode
@@ -210,12 +213,7 @@ fun CustomQuestionsAdminSection(
     } else {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         publishableQuestions.forEach { q ->
-          val cleanId =
-            if (q.id.startsWith("q_")) {
-              QuestionExportEngine.sanitizeQuestionId(q.prompt).ifBlank { q.id }
-            } else {
-              q.id
-            }
+          val cleanId = QuestionExportEngine.resolvePublishQuestionId(q)
           val isThisPublishing =
             syncState.isPublishing &&
               (syncState.publishingQuestionId == q.id || syncState.publishingQuestionId == cleanId)
@@ -536,21 +534,31 @@ fun CustomQuestionEditorDialog(
     validationError = null
   }
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
+  Box(modifier = Modifier.fillMaxSize()) {
+    BackHandler(enabled = !showLevelPickerDialog, onBack = onDismiss)
+    Box(
       modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 12.dp)
-          .imePadding()
-          .widthIn(max = 500.dp)
-          .testTag("custom_question_editor_dialog"),
-      shape = RoundedCornerShape(24.dp),
-      color = Color.White,
-      border = BorderStroke(3.dp, BorderSoft),
+        Modifier.fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.54f))
+          .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+    )
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .safeDrawingPadding()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+      contentAlignment = Alignment.Center,
     ) {
+      Surface(
+        modifier =
+          Modifier.fillMaxWidth()
+            .widthIn(max = 500.dp)
+            .pointerInput(Unit) { detectTapGestures {} }
+            .testTag("custom_question_editor_dialog"),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White,
+        border = BorderStroke(3.dp, BorderSoft),
+      ) {
       Column(modifier = Modifier.padding(18.dp)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1221,21 +1229,22 @@ fun CustomQuestionEditorDialog(
         }
       }
     }
-  }
+    }
 
-  if (showLevelPickerDialog) {
-    QuestionLevelPickerDialog(
-      selectedLevels = selectedLevels,
-      selectedTopics = selectedTopics,
-      selectedCustomLevels = selectedCustomLevels,
-      customLevels = customLevels,
-      onUpdateSelection = { levels, topics, customIds ->
-        selectedLevels = levels
-        selectedTopics = topics
-        selectedCustomLevels = customIds
-      },
-      onDismiss = { showLevelPickerDialog = false },
-    )
+    if (showLevelPickerDialog) {
+      QuestionLevelPickerDialog(
+        selectedLevels = selectedLevels,
+        selectedTopics = selectedTopics,
+        selectedCustomLevels = selectedCustomLevels,
+        customLevels = customLevels,
+        onUpdateSelection = { levels, topics, customIds ->
+          selectedLevels = levels
+          selectedTopics = topics
+          selectedCustomLevels = customIds
+        },
+        onDismiss = { showLevelPickerDialog = false },
+      )
+    }
   }
 }
 
@@ -1252,20 +1261,31 @@ private fun QuestionLevelPickerDialog(
   var keepOneHint by remember { mutableStateOf(false) }
   val totalSelected = selectedLevels.size + selectedTopics.size + selectedCustomLevels.size
 
-  Dialog(
-    onDismissRequest = onDismiss,
-    properties = DialogProperties(usePlatformDefaultWidth = false),
-  ) {
-    Surface(
+  BackHandler(onBack = onDismiss)
+  Box(modifier = Modifier.fillMaxSize()) {
+    Box(
       modifier =
-        Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp, vertical = 12.dp)
-          .widthIn(max = 500.dp)
-          .testTag("question_level_picker_dialog"),
-      shape = RoundedCornerShape(24.dp),
-      color = Color.White,
-      border = BorderStroke(3.dp, BorderSoft),
+        Modifier.fillMaxSize()
+          .background(Color.Black.copy(alpha = 0.54f))
+          .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) },
+    )
+    Box(
+      modifier =
+        Modifier.fillMaxSize()
+          .safeDrawingPadding()
+          .padding(horizontal = 16.dp, vertical = 12.dp),
+      contentAlignment = Alignment.Center,
     ) {
+      Surface(
+        modifier =
+          Modifier.fillMaxWidth()
+            .widthIn(max = 500.dp)
+            .pointerInput(Unit) { detectTapGestures {} }
+            .testTag("question_level_picker_dialog"),
+        shape = RoundedCornerShape(24.dp),
+        color = Color.White,
+        border = BorderStroke(3.dp, BorderSoft),
+      ) {
       Column(modifier = Modifier.padding(18.dp)) {
         Row(
           modifier = Modifier.fillMaxWidth(),
@@ -1426,5 +1446,6 @@ private fun QuestionLevelPickerDialog(
         }
       }
     }
+  }
   }
 }
