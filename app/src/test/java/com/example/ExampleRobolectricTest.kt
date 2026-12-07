@@ -10,7 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -3082,5 +3085,105 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_back_button").performClick()
     composeTestRule.waitForIdle()
     assertEquals(1, backCount)
+  }
+
+  @Test
+  fun `challenge flashes right answer after two wrong guesses then loads a new question`() {
+    val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+    val vm = com.example.ui.ColorPopViewModel(app)
+    org.robolectric.shadows.ShadowLooper.idleMainLooper(200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    vm.openPicture(com.example.data.ALL_BUILT_IN_TEMPLATES.first())
+    vm.selectBrush(com.example.model.BrushType.CROSS)
+
+    val initial = vm.challengeState.value
+    assertNotNull(initial)
+    val firstWrongChoices = initial!!.question.options.filter { it != initial.question.correct }
+    assertTrue(firstWrongChoices.size >= 2)
+
+    // 1st wrong guess: stays on same question, increments attempt count, no reveal yet
+    vm.submitChallengeAnswer(firstWrongChoices[0])
+    val afterOneMiss = vm.challengeState.value!!
+    assertEquals(1, afterOneMiss.wrongAttempts)
+    assertEquals(false, afterOneMiss.revealedAfterMisses)
+    assertEquals(0, afterOneMiss.completedCount)
+    assertEquals(initial.question, afterOneMiss.question)
+
+    // Tapping the same already-missed choice does not burn attempt 2
+    vm.submitChallengeAnswer(firstWrongChoices[0])
+    assertEquals(1, vm.challengeState.value!!.wrongAttempts)
+
+    // 2nd distinct wrong guess: reveals right answer in green, locks input, keeps stars unchanged
+    vm.submitChallengeAnswer(firstWrongChoices[1])
+    val duringReveal = vm.challengeState.value!!
+    assertEquals(2, duringReveal.wrongAttempts)
+    assertEquals(true, duringReveal.revealedAfterMisses)
+    assertEquals(true, duringReveal.isInputLocked)
+    assertEquals(0, duringReveal.completedCount)
+
+    // After 2 seconds, advances automatically to a fresh question without awarding progress
+    org.robolectric.shadows.ShadowLooper.idleMainLooper(
+      com.example.ui.CHALLENGE_REVEAL_DELAY_MS + 150L,
+      java.util.concurrent.TimeUnit.MILLISECONDS,
+    )
+    val nextChallenge = vm.challengeState.value
+    assertNotNull(nextChallenge)
+    assertEquals(0, nextChallenge!!.wrongAttempts)
+    assertEquals(false, nextChallenge.revealedAfterMisses)
+    assertEquals(0, nextChallenge.completedCount)
+  }
+
+  @Test
+  fun `challenge dialog locks buttons and announces green reveal after 2 wrong guesses`() {
+    val question =
+      com.example.engine.ChallengeQuestion(
+        title = "What is 2 + 2?",
+        items = listOf("2", "+", "2", "=", null),
+        options = listOf("3", "4", "5", "6"),
+        correct = "4",
+      )
+    var state by
+      mutableStateOf(
+        com.example.ui.ChallengeUiState(
+          targetBrush = com.example.model.BrushType.CROSS,
+          isRefill = false,
+          totalRequired = 2,
+          completedCount = 0,
+          question = question,
+        )
+      )
+
+    composeTestRule.setContent {
+      com.example.ui.ChallengeDialog(
+        challenge = state,
+        onSelectOption = { chosen ->
+          if (!state.isInputLocked && chosen != state.question.correct && chosen !in state.wrongOptions) {
+            val nextAttempts = state.wrongAttempts + 1
+            state =
+              state.copy(
+                wrongOptions = state.wrongOptions + chosen,
+                wrongAttempts = nextAttempts,
+                revealedAfterMisses = nextAttempts >= com.example.ui.CHALLENGE_MAX_WRONG_ATTEMPTS,
+              )
+          }
+        },
+        onDismiss = {},
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("challenge_option_3").assertIsEnabled().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("challenge_option_3").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("challenge_option_5").assertIsEnabled()
+
+    composeTestRule.onNodeWithTag("challenge_option_5").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule
+      .onNodeWithTag("challenge_status_text")
+      .assertTextContains("green box is the right answer", substring = true)
+    composeTestRule.onNodeWithTag("challenge_option_4").assertIsNotEnabled()
+    composeTestRule.onNodeWithTag("challenge_option_6").assertIsNotEnabled()
   }
 }

@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -54,10 +58,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -149,14 +155,21 @@ fun ChallengeDialog(
 
         Text(
           text =
-            if (challenge.isRefill) {
-              "Question ${challenge.completedCount + 1} of ${challenge.totalRequired}: refill the Bucket for $BUCKET_COLOR_LIMIT more colors!"
-            } else {
-              "Question ${challenge.completedCount + 1} of ${challenge.totalRequired}: answer to unlock!"
+            when {
+              challenge.revealedAfterMisses ->
+                "Good try! The green box is the right answer — new question next!"
+              challenge.wrongAttempts == 1 ->
+                "Not quite! Try 1 more time for Question ${challenge.completedCount + 1} of ${challenge.totalRequired}."
+              challenge.isRefill ->
+                "Question ${challenge.completedCount + 1} of ${challenge.totalRequired}: refill the Bucket for $BUCKET_COLOR_LIMIT more colors!"
+              else ->
+                "Question ${challenge.completedCount + 1} of ${challenge.totalRequired}: answer to unlock!"
             },
           style = MaterialTheme.typography.bodyMedium,
-          color = Color(0xFF78350F),
+          color = if (challenge.revealedAfterMisses) Color(0xFF047857) else Color(0xFF78350F),
+          fontWeight = if (challenge.revealedAfterMisses) FontWeight.Bold else FontWeight.Normal,
           textAlign = TextAlign.Center,
+          modifier = Modifier.testTag("challenge_status_text"),
         )
 
         if (challenge.question.items.isNotEmpty()) {
@@ -204,33 +217,56 @@ fun ChallengeDialog(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               rowOpts.forEach { option ->
-                val isCorrectAndSolved =
-                  challenge.solvedCorrectly && option == challenge.question.correct
+                val isCorrectOption = option == challenge.question.correct
+                val isCorrectAndSolved = challenge.solvedCorrectly && isCorrectOption
+                val isCorrectAndRevealed = challenge.revealedAfterMisses && isCorrectOption
                 val isWrong = option in challenge.wrongOptions
-                val shakeOffset = remember { Animatable(0f) }
+                val shakeOffset = remember(challenge.question, option) { Animatable(0f) }
 
                 LaunchedEffect(isWrong) {
                   if (isWrong) {
                     shakeOffset.animateTo(8f, tween(50))
                     shakeOffset.animateTo(-8f, tween(50))
                     shakeOffset.animateTo(0f, tween(50))
+                  } else {
+                    shakeOffset.snapTo(0f)
                   }
                 }
 
+                val flashPulse =
+                  if (isCorrectAndRevealed) {
+                    val infiniteTransition = rememberInfiniteTransition(label = "reveal_flash")
+                    infiniteTransition.animateFloat(
+                      initialValue = 0f,
+                      targetValue = 1f,
+                      animationSpec =
+                        infiniteRepeatable(
+                          animation = tween(durationMillis = 250),
+                          repeatMode = RepeatMode.Reverse,
+                        ),
+                      label = "reveal_flash_pulse",
+                    ).value
+                  } else {
+                    0f
+                  }
+
                 val bg =
                   when {
+                    isCorrectAndRevealed ->
+                      lerp(EmeraldSuccess, Color(0xFF4ADE80), flashPulse)
                     isCorrectAndSolved -> EmeraldSuccess
                     isWrong -> Color(0xFFFEE2E2)
                     else -> Color.White
                   }
                 val fg =
                   when {
-                    isCorrectAndSolved -> Color.White
+                    isCorrectAndRevealed || isCorrectAndSolved -> Color.White
                     isWrong -> CoralError
                     else -> Color(0xFF451A03)
                   }
                 val border =
                   when {
+                    isCorrectAndRevealed -> Color(0xFF047857)
                     isCorrectAndSolved -> Color(0xFF059669)
                     isWrong -> Color(0xFFF87171)
                     else -> Color(0xFFFCD34D)
@@ -238,16 +274,17 @@ fun ChallengeDialog(
 
                 Surface(
                   onClick = { onSelectOption(option) },
-                  enabled = !challenge.solvedCorrectly,
+                  enabled = !challenge.isInputLocked && !isWrong,
                   modifier =
                     Modifier.weight(1f)
                       .heightIn(min = 60.dp)
                       .rotate(shakeOffset.value)
+                      .scale(1f + 0.04f * flashPulse)
                       .testTag("challenge_option_$option"),
                   shape = RoundedCornerShape(16.dp),
                   color = bg,
-                  border = BorderStroke(3.dp, border),
-                  shadowElevation = 3.dp,
+                  border = BorderStroke(if (isCorrectAndRevealed) 4.dp else 3.dp, border),
+                  shadowElevation = if (isCorrectAndRevealed) 7.dp else 3.dp,
                 ) {
                   Box(
                     contentAlignment = Alignment.Center,

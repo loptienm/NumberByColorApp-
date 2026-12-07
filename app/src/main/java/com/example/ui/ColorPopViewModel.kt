@@ -68,6 +68,9 @@ sealed interface AppScreen {
   data object Settings : AppScreen
 }
 
+const val CHALLENGE_MAX_WRONG_ATTEMPTS = 2
+const val CHALLENGE_REVEAL_DELAY_MS = 2000L
+
 data class ChallengeUiState(
   val targetBrush: BrushType,
   val isRefill: Boolean,
@@ -75,8 +78,13 @@ data class ChallengeUiState(
   val completedCount: Int,
   val question: ChallengeQuestion,
   val wrongOptions: Set<String> = emptySet(),
+  val wrongAttempts: Int = 0,
   val solvedCorrectly: Boolean = false,
-)
+  val revealedAfterMisses: Boolean = false,
+) {
+  val isInputLocked: Boolean
+    get() = solvedCorrectly || revealedAfterMisses
+}
 
 data class PlayUiState(
   val template: PictureTemplate = ALL_BUILT_IN_TEMPLATES.first(),
@@ -465,6 +473,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
 
   private var saveJob: Job? = null
   private var danceJob: Job? = null
+  private var challengeTransitionJob: Job? = null
   private var toastJob: Job? = null
   private var convertJob: Job? = null
   private var syncJob: Job? = null
@@ -1711,6 +1720,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         remainingByColor = remaining,
         progressFraction = fraction,
       )
+    challengeTransitionJob?.cancel()
     _challengeState.value = null
     _currentScreen.value = AppScreen.Play
   }
@@ -1743,6 +1753,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
 
   fun goHome() {
     danceJob?.cancel()
+    challengeTransitionJob?.cancel()
     _challengeState.value = null
     saveCurrentProgressNow()
     _currentScreen.value = AppScreen.Home
@@ -1770,7 +1781,12 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     }
   }
 
-  private fun launchChallenge(brush: BrushType, isRefill: Boolean) {
+  private fun launchChallenge(
+    brush: BrushType,
+    isRefill: Boolean,
+    avoidPrompt: Pair<String, List<String?>>? = null,
+  ) {
+    challengeTransitionJob?.cancel()
     val profile = activeProfile.value
     val mode = profile?.challengeMode ?: ChallengeMode.PRE_K
     val customLevel =
@@ -1778,72 +1794,114 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val ps = _playState.value
     val total = if (isRefill) BUCKET_REFILL_COST else brush.cost
     val done = if (isRefill) ps.refillProgress else (ps.brushProgress[brush] ?: 0)
+    var nextQuestion =
+      ChallengeGenerator.nextQuestion(
+        mode = mode,
+        customQuestions = allQuestions.value,
+        customLevel = customLevel,
+      )
+    if (avoidPrompt != null) {
+      repeat(4) {
+        if ((nextQuestion.title to nextQuestion.items) == avoidPrompt) {
+          nextQuestion =
+            ChallengeGenerator.nextQuestion(
+              mode = mode,
+              customQuestions = allQuestions.value,
+              customLevel = customLevel,
+            )
+        }
+      }
+    }
     _challengeState.value =
       ChallengeUiState(
         targetBrush = brush,
         isRefill = isRefill,
         totalRequired = total,
         completedCount = done,
-        question =
-          ChallengeGenerator.nextQuestion(
-            mode = mode,
-            customQuestions = allQuestions.value,
-            customLevel = customLevel,
-          ),
+        question = nextQuestion,
       )
   }
 
   fun submitChallengeAnswer(option: String) {
     val ch = _challengeState.value ?: return
-    if (ch.solvedCorrectly) return
+    if (ch.isInputLocked) return
 
     if (option != ch.question.correct) {
+      if (option in ch.wrongOptions) return
       sounds.playWobble()
-      _challengeState.value = ch.copy(wrongOptions = ch.wrongOptions + option)
+      val nextWrongOptions = ch.wrongOptions + option
+      val nextAttempts = ch.wrongAttempts + 1
+      if (nextAttempts >= CHALLENGE_MAX_WRONG_ATTEMPTS) {
+        _challengeState.value =
+          ch.copy(
+            wrongOptions = nextWrongOptions,
+            wrongAttempts = nextAttempts,
+            revealedAfterMisses = true,
+          )
+        challengeTransitionJob?.cancel()
+        challengeTransitionJob =
+          viewModelScope.launch {
+            delay(CHALLENGE_REVEAL_DELAY_MS)
+            launchChallenge(
+              brush = ch.targetBrush,
+              isRefill = ch.isRefill,
+              avoidPrompt = ch.question.title to ch.question.items,
+            )
+          }
+      } else {
+        _challengeState.value =
+          ch.copy(
+            wrongOptions = nextWrongOptions,
+            wrongAttempts = nextAttempts,
+          )
+      }
       return
     }
 
     sounds.playSuccessFanfare()
     _challengeState.value = ch.copy(solvedCorrectly = true)
 
-    viewModelScope.launch {
-      delay(480L)
-      val nextDone = ch.completedCount + 1
-      if (ch.isRefill) {
-        _playState.update { it.copy(refillProgress = nextDone) }
-      } else {
-        _playState.update {
-          it.copy(brushProgress = it.brushProgress + (ch.targetBrush to nextDone))
-        }
-      }
-
-      if (nextDone >= ch.totalRequired) {
+    challengeTransitionJob?.cancel()
+    challengeTransitionJob =
+      viewModelScope.launch {
+        delay(480L)
+        val nextDone = ch.completedCount + 1
         if (ch.isRefill) {
-          _playState.update {
-            it.copy(
-              refillProgress = 0,
-              bucketColorsUsed = emptySet(),
-              unlockedBrushes = it.unlockedBrushes + BrushType.BUCKET,
-              activeBrush = BrushType.BUCKET,
-            )
-          }
-          showToast("Bucket refilled for $BUCKET_COLOR_LIMIT more colors!")
+          _playState.update { it.copy(refillProgress = nextDone) }
         } else {
           _playState.update {
-            it.copy(
-              unlockedBrushes = it.unlockedBrushes + ch.targetBrush,
-              activeBrush = ch.targetBrush,
-            )
+            it.copy(brushProgress = it.brushProgress + (ch.targetBrush to nextDone))
           }
         }
-        _challengeState.value = null
-      } else {
-        launchChallenge(ch.targetBrush, ch.isRefill)
+
+        if (nextDone >= ch.totalRequired) {
+          if (ch.isRefill) {
+            _playState.update {
+              it.copy(
+                refillProgress = 0,
+                bucketColorsUsed = emptySet(),
+                unlockedBrushes = it.unlockedBrushes + BrushType.BUCKET,
+                activeBrush = BrushType.BUCKET,
+              )
+            }
+            showToast("Bucket refilled for $BUCKET_COLOR_LIMIT more colors!")
+          } else {
+            _playState.update {
+              it.copy(
+                unlockedBrushes = it.unlockedBrushes + ch.targetBrush,
+                activeBrush = ch.targetBrush,
+              )
+            }
+          }
+          _challengeState.value = null
+        } else {
+          launchChallenge(ch.targetBrush, ch.isRefill)
+        }
       }
-    }
   }
 
   fun dismissChallenge() {
+    challengeTransitionJob?.cancel()
     _challengeState.value = null
   }
 
