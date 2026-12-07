@@ -231,6 +231,24 @@ fun ColorPopApp(viewModel: ColorPopViewModel) {
               profile = currentProfile,
               canRemoveKid = profiles.size > 1,
               onSave = viewModel::saveSettings,
+              onSaveMix = viewModel::saveSettingsMix,
+              profiles = profiles,
+              onSaveMixById = { targetId, name, avatar, isOff, modes, topics, customIds ->
+                viewModel.saveProfileMixById(
+                  profileId = targetId,
+                  name = name,
+                  avatar = avatar,
+                  isOff = isOff,
+                  selectedModes = modes,
+                  selectedTopics = topics,
+                  customLevelIds = customIds,
+                  closeAfterSave = true,
+                )
+              },
+              onAddPlayerInAdmin = viewModel::addNewProfileInAdmin,
+              onRemovePlayerById = { targetId -> viewModel.deleteProfileById(targetId) },
+              onToggleSoundById = viewModel::toggleSoundById,
+              onLoadProfileSummary = viewModel::getProfileSummaryCounts,
               onAddAnotherKid = viewModel::addNewProfile,
               onRemoveKid = viewModel::deleteCurrentProfile,
               onBack = viewModel::closeSettings,
@@ -240,11 +258,36 @@ fun ColorPopApp(viewModel: ColorPopViewModel) {
               profileStatsLabel =
                 "${progressState.completedIds.size} completed • ${placedStickers.size} sticker(s)",
               onSaveProfileDraftAndAddKid = viewModel::saveProfileDraftAndAddNew,
-              onShareProfileJson = { name, avatar, mode, customLvlId ->
-                viewModel.shareProfileViaIntent(context, name, avatar, mode, customLvlId)
+              onSaveProfileMixDraftAndAddKid = viewModel::saveProfileMixDraftAndAddNew,
+              onShareProfileMixJson = { name, avatar, isOff, modes, topics, customIds ->
+                viewModel.shareProfileViaIntent(context, name, avatar, isOff, modes, topics, customIds)
               },
-              onSaveProfileJsonToUri = { uri, name, avatar, mode, customLvlId ->
-                viewModel.saveProfileToUri(uri, name, avatar, mode, customLvlId)
+              onShareProfileMixJsonById = { targetId, name, avatar, isOff, modes, topics, customIds ->
+                viewModel.shareProfileViaIntent(
+                  context = context,
+                  draftName = name,
+                  draftAvatar = avatar,
+                  draftIsOff = isOff,
+                  draftModes = modes,
+                  draftTopics = topics,
+                  draftCustomLevelIds = customIds,
+                  profileId = targetId,
+                )
+              },
+              onSaveProfileMixJsonToUri = { uri, name, avatar, isOff, modes, topics, customIds ->
+                viewModel.saveProfileToUri(uri, name, avatar, isOff, modes, topics, customIds)
+              },
+              onSaveProfileMixJsonToUriById = { targetId, uri, name, avatar, isOff, modes, topics, customIds ->
+                viewModel.saveProfileToUri(
+                  destinationUri = uri,
+                  draftName = name,
+                  draftAvatar = avatar,
+                  draftIsOff = isOff,
+                  draftModes = modes,
+                  draftTopics = topics,
+                  draftCustomLevelIds = customIds,
+                  profileId = targetId,
+                )
               },
               onImportProfileFromUri = viewModel::beginProfileImportFromUri,
               syncState = syncSettingsState,
@@ -263,6 +306,9 @@ fun ColorPopApp(viewModel: ColorPopViewModel) {
               },
               onPublishAll = { list, url, folder ->
                 viewModel.publishAllTemplatesToGitHub(list, sourceUrlOverride = url, folderOverride = folder)
+              },
+              onPushAllLocalToGitHub = { url, folder ->
+                viewModel.pushAllLocalChangesToGitHub(sourceUrlOverride = url, folderOverride = folder)
               },
               customQuestions = customQuestions,
               onSaveCustomQuestion = viewModel::saveCustomQuestion,

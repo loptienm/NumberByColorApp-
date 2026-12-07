@@ -316,7 +316,8 @@ object RemoteCatalogSyncEngine {
     return try {
       val obj = JSONObject(trimmed)
       if (obj.has("grid") && obj.has("palette")) return rawBody
-      if (obj.has("prompt") && obj.has("correctAnswer")) return rawBody
+      if (obj.has("questions")) return rawBody
+      if (obj.has("prompt") && (obj.has("answers") || obj.has("correctAnswer"))) return rawBody
       if (obj.has("name") && obj.has("topics")) return rawBody
       val encoding = obj.optString("encoding", "")
       val encoded = obj.optString("content", "").replace("\n", "").replace("\r", "")
@@ -581,7 +582,7 @@ object RemoteCatalogSyncEngine {
     }
 
     val existingByPath = existingSynced.associateBy { it.sourceFileName }
-    val existingQuestionsByPath = existingSyncedQuestions.associateBy { it.sourceFileName }
+    val existingQuestionsByPath = existingSyncedQuestions.groupBy { it.sourceFileName }
     val existingLevelsByPath = existingSyncedLevels.associateBy { it.sourceFileName }
     val resolvedById = linkedMapOf<String, SyncedTemplateEntity>()
     val toUpsert = mutableListOf<SyncedTemplateEntity>()
@@ -604,11 +605,13 @@ object RemoteCatalogSyncEngine {
         }
         continue
       }
-      val cachedQ = existingQuestionsByPath[file.path]
-      if (cachedQ != null && file.sha.isNotBlank() && cachedQ.sourceSha == file.sha) {
-        val existingWinner = resolvedQuestionsById[cachedQ.id]
-        if (existingWinner == null || cachedQ.version > existingWinner.version) {
-          resolvedQuestionsById[cachedQ.id] = cachedQ
+      val cachedQs = existingQuestionsByPath[file.path].orEmpty()
+      if (cachedQs.isNotEmpty() && file.sha.isNotBlank() && cachedQs.all { it.sourceSha == file.sha }) {
+        cachedQs.forEach { cachedQ ->
+          val existingWinner = resolvedQuestionsById[cachedQ.id]
+          if (existingWinner == null || cachedQ.version > existingWinner.version) {
+            resolvedQuestionsById[cachedQ.id] = cachedQ
+          }
         }
         continue
       }
@@ -640,7 +643,7 @@ object RemoteCatalogSyncEngine {
             else extractHttpErrorDetail(fileResp, file.downloadUrl)
         }
         if (cached != null) resolvedById[cached.id] = cached
-        if (cachedQ != null) resolvedQuestionsById[cachedQ.id] = cachedQ
+        cachedQs.forEach { cq -> resolvedQuestionsById[cq.id] = cq }
         if (cachedL != null) resolvedLevelsById[cachedL.id] = cachedL
         continue
       }
@@ -674,30 +677,45 @@ object RemoteCatalogSyncEngine {
         continue
       }
 
-      if (file.name.lowercase().endsWith(".question.json") || QuestionExportEngine.isQuestionJson(rawJsonBody)) {
-        val fallbackQId =
+      val lowerFileName = file.name.lowercase()
+      if (
+        lowerFileName.endsWith(".question.json") ||
+          lowerFileName.endsWith(".questions.json") ||
+          QuestionExportEngine.isQuestionJson(rawJsonBody)
+      ) {
+        val fallbackBaseId =
           QuestionExportEngine.sanitizeQuestionId(
-            file.name.removeSuffix(".question.json").removeSuffix(".json")
+            file.name
+              .removeSuffix(".questions.json")
+              .removeSuffix(".question.json")
+              .removeSuffix(".json")
           ).ifBlank { "q_official_${nowMs}_${scan.discoveredFiles.indexOf(file)}" }
-        val decodedQ =
-          QuestionExportEngine.decodeQuestionFromJson(
+        val decodedQuestions =
+          QuestionExportEngine.decodeQuestionsFromJson(
             rawJson = rawJsonBody,
             isSyncedOfficial = true,
             preserveEmbeddedId = true,
-          )?.let { q ->
-            if (q.id.startsWith("q_") || q.id.isBlank()) q.copy(id = fallbackQId) else q
-          } ?: continue
-
-        val qEntity =
-          decodedQ.toSyncedEntity(
-            sourceFileName = file.path,
-            sourceSha = file.sha,
-            syncedAt = nowMs,
           )
-        downloadedQuestions++
-        val prevQ = resolvedQuestionsById[qEntity.id]
-        if (prevQ == null || qEntity.version >= prevQ.version) {
-          resolvedQuestionsById[qEntity.id] = qEntity
+        if (decodedQuestions.isEmpty()) continue
+        decodedQuestions.forEachIndexed { idx, q ->
+          val resolvedQ =
+            if (q.id.startsWith("q_") || q.id.isBlank()) {
+              val idSuffix = if (decodedQuestions.size > 1) "_${idx + 1}" else ""
+              q.copy(id = "$fallbackBaseId$idSuffix")
+            } else {
+              q
+            }
+          val qEntity =
+            resolvedQ.toSyncedEntity(
+              sourceFileName = file.path,
+              sourceSha = file.sha,
+              syncedAt = nowMs,
+            )
+          downloadedQuestions++
+          val prevQ = resolvedQuestionsById[qEntity.id]
+          if (prevQ == null || qEntity.version >= prevQ.version) {
+            resolvedQuestionsById[qEntity.id] = qEntity
+          }
         }
         continue
       }
@@ -1152,13 +1170,14 @@ object RemoteCatalogSyncEngine {
         }
         .toString()
     val levelsCsv =
-      if (levels.isEmpty() && customLevelIds.isEmpty()) {
+      if (levels.isEmpty() && topics.isEmpty() && customLevelIds.isEmpty()) {
         ChallengeMode.PRE_K.key
       } else {
         levels
           .filter { it != ChallengeMode.OFF }
           .joinToString(",") { it.key }
       }
+    val topicsCsv = topics.joinToString(",") { it.key }
     val customLevelIdsCsv =
       customLevelIds
         .map { it.trim() }
@@ -1173,8 +1192,10 @@ object RemoteCatalogSyncEngine {
       correctAnswer = correctAnswer.trim(),
       wrongAnswersJson = wrongJson,
       levelsCsv = levelsCsv,
+      topicsCsv = topicsCsv,
       customLevelIdsCsv = customLevelIdsCsv,
       isSentence = isSentence,
+      questionType = effectiveQuestionType(),
       version = version.coerceAtLeast(1),
       sourceFileName = sourceFileName,
       sourceSha = sourceSha,
@@ -1255,13 +1276,13 @@ object RemoteCatalogSyncEngine {
           val encoded = obj.optString("content", "").replace("\n", "").replace("\r", "")
           if (encoded.isNotBlank()) {
             val decodedBytes = Base64.decode(encoded, Base64.DEFAULT)
-            val remoteQ =
-              QuestionExportEngine.decodeQuestionFromJson(
+            val remoteQuestions =
+              QuestionExportEngine.decodeQuestionsFromJson(
                 rawJson = String(decodedBytes, Charsets.UTF_8),
                 isSyncedOfficial = true,
                 preserveEmbeddedId = true,
               )
-            existingRemoteVersion = remoteQ?.version ?: 0
+            existingRemoteVersion = remoteQuestions.maxOfOrNull { it.version } ?: 0
           }
         } catch (_: Throwable) {
           // Keep existingSha

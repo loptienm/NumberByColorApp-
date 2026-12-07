@@ -76,10 +76,12 @@
     <string name="new_level">New Level</string>
     <string name="settings_nav_profile">Profile Settings</string>
     <string name="settings_nav_admin">Admin</string>
+    <string name="settings_nav_players">Player Settings</string>
     <string name="settings_nav_server">Server Setup</string>
     <string name="settings_nav_levels">Education Levels</string>
     <string name="settings_nav_pages">Custom Pages</string>
     <string name="settings_nav_questions">Custom Questions</string>
+    <string name="push_all">Push All</string>
     <string name="sound_effects_label">Sound Effects</string>
     <string name="sound_effects_subtitle">Play chimes, taps, and reward sounds</string>
     <string name="profile_backup_title">Share &amp; Backup Profile</string>

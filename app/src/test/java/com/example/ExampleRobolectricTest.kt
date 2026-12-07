@@ -1256,14 +1256,17 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("admin_pin_error").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_row_pages").assertDoesNotExist()
 
-    // Replace with correct PIN -> unlocks Admin menu, drill into Custom Pages
+    // Replace with correct PIN -> unlocks Admin menu with top-level Sync/Push, drill into Custom Pages
     composeTestRule.onNodeWithTag("admin_pin_input").performTextReplacement("2468")
     composeTestRule.onNodeWithTag("admin_pin_submit_button").performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_sync_now_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("admin_publish_page_cat3").performScrollTo().assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_sync_now_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_lock_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("settings_sync_now_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_status_card").assertDoesNotExist()
   }
 
   @Test
@@ -1349,18 +1352,13 @@ class ExampleRobolectricTest {
       }
 
       composeTestRule.waitForIdle()
-      // Open Admin -> unlock with PIN -> drill into Server Setup -> test URL & sync
+      // Open Admin -> unlock with PIN -> test top-level Sync Now & compact Server card
       composeTestRule.onNodeWithTag("settings_row_admin").performScrollTo().performClick()
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("admin_pin_input").performTextInput("4321")
       composeTestRule.onNodeWithTag("admin_pin_submit_button").performClick()
       composeTestRule.waitForIdle()
 
-      composeTestRule.onNodeWithTag("settings_row_server").performScrollTo().performClick()
-      composeTestRule.waitForIdle()
-      composeTestRule.onNodeWithTag("settings_sync_url_input").performScrollTo().assertIsDisplayed()
-      composeTestRule.onNodeWithTag("settings_wifi_only_switch").performScrollTo().assertIsDisplayed()
-      composeTestRule.onNodeWithTag("admin_publish_folder_input").performScrollTo().assertIsDisplayed()
       composeTestRule.onNodeWithTag("settings_sync_now_button").performScrollTo().performClick()
       composeTestRule.waitForIdle()
       assertEquals(
@@ -1368,9 +1366,15 @@ class ExampleRobolectricTest {
         syncedWithUrl,
       )
 
-      // Back to Admin menu (stays unlocked) and drill into Custom Pages -> quick-publish cat3
-      composeTestRule.onNodeWithTag("settings_back_button").performClick()
+      composeTestRule.onNodeWithTag("admin_card_server").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("settings_wifi_only_switch").performScrollTo().assertIsDisplayed()
+      composeTestRule.onNodeWithTag("admin_publish_folder_input").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("settings_sync_url_input").assertDoesNotExist()
+      composeTestRule.onNodeWithTag("admin_toggle_server_url").performScrollTo().performClick()
       composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("settings_sync_url_input").performScrollTo().assertIsDisplayed()
+
+      // Drill into Custom Pages -> quick-publish cat3
       composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().performClick()
       composeTestRule.waitForIdle()
       composeTestRule.onNodeWithTag("admin_publish_page_cat3").performScrollTo().performClick()
@@ -1523,29 +1527,28 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_row_admin").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_row_server").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
 
-    // Lock, Change PIN, and Admin Unlocked header all render cleanly on Server page
+    // Lock, Change PIN, and Admin Unlocked header all render on the top-level Admin Hub
     composeTestRule.onNodeWithTag("admin_change_pin_button").assertIsDisplayed()
     composeTestRule.onNodeWithTag("admin_lock_button").assertIsDisplayed()
     composeTestRule.onNodeWithText("Admin Unlocked").assertIsDisplayed()
 
-    // Back to Admin menu and drill into Custom Pages -> only cat3 is spinning, so exactly ONE "Publish" label remains
-    composeTestRule.onNodeWithTag("settings_back_button").performClick()
-    composeTestRule.waitForIdle()
+    // Drill into Custom Pages -> inline publish progress banner renders while publishing; no duplicate lock/status cards
     composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().performClick()
     composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_inline_publish_banner").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_lock_button").assertDoesNotExist()
     composeTestRule.onNodeWithTag("admin_publish_page_cat3").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("admin_publish_page_custom_101").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Publish").assertIsDisplayed()
 
-    // Simulate cat3 finishing publish -> promoted to Synced/Up to date, Publish button removed
+    // Simulate cat3 finishing publish -> promoted to Synced/Up to date, Publish button & inline banner removed
     publishable = listOf(customFrog)
     synced = listOf(customCat.copy(isCustom = false, isSyncedOfficial = true))
     syncState = syncState.copy(isPublishing = false, publishingTemplateId = null)
     composeTestRule.waitForIdle()
 
+    composeTestRule.onNodeWithTag("admin_inline_publish_banner").assertDoesNotExist()
     composeTestRule.onNodeWithTag("admin_publish_page_cat3").assertDoesNotExist()
     composeTestRule.onNodeWithTag("admin_uptodate_page_cat3").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Up to date").assertIsDisplayed()
@@ -1692,6 +1695,7 @@ class ExampleRobolectricTest {
       "Sync failed — HTTP 404: Not Found (URL: https://api.github.com/repos/loptienm/NumberByColor/contents) — If this repo is Private on GitHub, make it Public so all devices can sync."
 
     var publishedAllCount = 0
+    var pushAllTriggered = false
     var syncedUrl: String? = null
 
     composeTestRule.setContent {
@@ -1710,29 +1714,44 @@ class ExampleRobolectricTest {
             hasPublishToken = true,
             maskedPublishToken = "••••4321",
             publishFolder = "pages",
+            pendingPagesCount = 2,
+            pendingQuestionsCount = 1,
+            pendingLevelsCount = 1,
             lastSyncStatus = detailedError,
           ),
         publishableTemplates = listOf(page1, page2),
         onSyncNow = { url -> syncedUrl = url },
         onPublishAll = { list, _, _ -> publishedAllCount = list.size },
+        onPushAllLocalToGitHub = { _, _ -> pushAllTriggered = true },
       )
     }
 
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_row_admin").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
 
+    // Top-level Admin Hub hosts pending summary, Sync Now, Push All, and full Status card
+    composeTestRule.onNodeWithTag("admin_pending_summary").performScrollTo().assertIsDisplayed()
+    composeTestRule
+      .onNodeWithText("1 level(s) • 1 question(s) • 2 page(s)", substring = true)
+      .performScrollTo()
+      .assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_sync_now_button").performScrollTo().performClick()
     assertEquals(com.example.engine.RemoteCatalogSyncEngine.DEFAULT_SYNC_SOURCE_URL, syncedUrl)
 
-    composeTestRule.onNodeWithTag("admin_publish_all_button").performScrollTo().performClick()
-    assertEquals(2, publishedAllCount)
+    composeTestRule.onNodeWithTag("admin_push_all_button").performScrollTo().performClick()
+    assertTrue(pushAllTriggered)
 
     composeTestRule.onNodeWithTag("admin_status_card").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("admin_copy_status_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithText("Sync: $detailedError").performScrollTo().assertIsDisplayed()
+
+    // Drill into Custom Pages -> section Publish All works without duplicate status card
+    composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_status_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_publish_all_button").performScrollTo().performClick()
+    assertEquals(2, publishedAllCount)
   }
 
   @Test
@@ -2342,6 +2361,7 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("question_clue_input").performScrollTo().performTextInput("🦁, 🐯, 🦁, ?")
 
     // Default target is Correct Answer (0) -> clue emoji 🦁 promoted to answer emoji bar
+    composeTestRule.onNodeWithTag("question_emoji_helper_bar").performScrollTo()
     composeTestRule.onNodeWithTag("question_answer_emoji_🐯").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(
@@ -2355,6 +2375,7 @@ class ExampleRobolectricTest {
 
     // Switch target to Wrong Choice 1 via trailing emoji button -> tap 🦁
     composeTestRule.onNodeWithTag("question_answer_emoji_target_1").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("question_emoji_helper_bar").performScrollTo()
     composeTestRule.onNodeWithTag("question_answer_emoji_🦁").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(
@@ -2366,8 +2387,9 @@ class ExampleRobolectricTest {
         .text,
     )
 
-    // Switch target to Wrong Choice 2 via pinned target chip -> tap ⭐
-    composeTestRule.onNodeWithTag("question_answer_target_chip_2").performClick()
+    // Switch target to Wrong Choice 2 via target chip -> tap ⭐
+    composeTestRule.onNodeWithTag("question_emoji_helper_bar").performScrollTo()
+    composeTestRule.onNodeWithTag("question_answer_target_chip_2").performScrollTo().performClick()
     composeTestRule.onNodeWithTag("question_answer_emoji_⭐").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(
@@ -2487,10 +2509,14 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("settings_tablet_container").assertIsDisplayed()
     composeTestRule.onNodeWithTag("settings_row_admin").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_row_server").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_row_levels").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_row_questions").assertIsDisplayed()
-    composeTestRule.onNodeWithTag("settings_row_pages").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_card_players").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_row_players").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_card_content").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_row_levels").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_row_questions").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_row_pages").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_card_server").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_status_card").performScrollTo().assertIsDisplayed()
   }
 
   @Test
@@ -2724,9 +2750,10 @@ class ExampleRobolectricTest {
       com.example.ui.SettingsScreen(
         profile = profile,
         canRemoveKid = false,
-        onSave = { _, _, mode, customLvlId ->
-          savedMode = mode
-          savedCustomLevelId = customLvlId
+        onSave = { _, _, _, _ -> },
+        onSaveMixById = { _, _, _, _, modes, _, customIds ->
+          savedMode = modes.firstOrNull() ?: com.example.model.ChallengeMode.PRE_K
+          savedCustomLevelId = customIds.firstOrNull()
         },
         onAddAnotherKid = {},
         onRemoveKid = {},
@@ -2742,7 +2769,7 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("settings_row_admin").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_row_levels").performClick()
+    composeTestRule.onNodeWithTag("settings_row_levels").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("admin_new_level_button").performClick()
@@ -2752,17 +2779,13 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("level_save_button").performClick()
     composeTestRule.waitForIdle()
 
-    // Navigate back twice: Education Levels -> Admin -> Root, then drill into Profile Settings
+    // Back once to Admin hub, then open PIN-gated Player Settings
     composeTestRule.onNodeWithTag("settings_back_button").performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_back_button").performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("settings_row_profile").performClick()
+    composeTestRule.onNodeWithTag("settings_row_players").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
-    composeTestRule.onNodeWithTag("challenge_level_dropdown").performScrollTo().performClick()
-    composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("challenge_custom_level_targeted_spanish").performClick()
+    composeTestRule.onNodeWithTag("challenge_custom_level_targeted_spanish").performScrollTo().performClick()
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("settings_save_button").performClick()
@@ -3185,5 +3208,631 @@ class ExampleRobolectricTest {
       .assertTextContains("green box is the right answer", substring = true)
     composeTestRule.onNodeWithTag("challenge_option_4").assertIsNotEnabled()
     composeTestRule.onNodeWithTag("challenge_option_6").assertIsNotEnabled()
+  }
+
+  @Test
+  fun `question export engine groups by question type with answers dict and preserves keyboard emojis`() {
+    val bodyQuestion =
+      com.example.model.CustomQuestion(
+        id = "q_body_1",
+        prompt = "Which one lets you see?",
+        clueItems = listOf("❤️", "👁️", "👃", "🦶", "👂", "🤚"),
+        correctAnswer = "👁️",
+        wrongAnswers = listOf("👃", "🦶", "👂"),
+        levels = setOf(com.example.model.ChallengeMode.PRE_K, com.example.model.ChallengeMode.KINDER),
+        questionType = "Body parts",
+        version = 2,
+      )
+    val spellingQuestion =
+      com.example.model.CustomQuestion(
+        id = "q_spell_1",
+        prompt = "Find the missing letter!",
+        clueItems = listOf("C", "?", "T"),
+        correctAnswer = "A",
+        wrongAnswers = listOf("E", "I"),
+        levels = setOf(com.example.model.ChallengeMode.PRE_K),
+        questionType = com.example.model.QuestionTypePreset.FIND_MISSING_LETTER.label,
+        version = 1,
+      )
+
+    val encoded = com.example.engine.QuestionExportEngine.encodeQuestionsToJson(listOf(bodyQuestion, spellingQuestion))
+    val root = org.json.JSONObject(encoded)
+    assertEquals(com.example.engine.QuestionExportEngine.FORMAT_MARKER, root.getString("format"))
+    assertEquals(2, root.getInt("schemaVersion"))
+
+    val questionsDict = root.getJSONObject("questions")
+    assertTrue(questionsDict.has("Body parts"))
+    assertTrue(questionsDict.has("Find the missing letter!"))
+
+    val bodyArr = questionsDict.getJSONArray("Body parts")
+    assertEquals(1, bodyArr.length())
+    val bodyEntry = bodyArr.getJSONObject(0)
+    val answersObj = bodyEntry.getJSONObject("answers")
+    assertEquals("👁️", answersObj.getString("correct"))
+    assertEquals("👃", answersObj.getJSONArray("wrong").getString(0))
+    assertEquals("🦶", answersObj.getJSONArray("wrong").getString(1))
+    assertEquals("👂", answersObj.getJSONArray("wrong").getString(2))
+
+    // Verify UTF-8 round-trip (as used in file export / GitHub Base64 publish)
+    val utf8RoundTrip = String(encoded.toByteArray(Charsets.UTF_8), Charsets.UTF_8)
+    assertTrue(com.example.engine.QuestionExportEngine.isQuestionJson(utf8RoundTrip))
+    val decoded =
+      com.example.engine.QuestionExportEngine.decodeQuestionsFromJson(
+        utf8RoundTrip,
+        preserveEmbeddedId = true,
+      )
+    assertEquals(2, decoded.size)
+    val decodedBody = decoded.first { it.id == "q_body_1" }
+    assertEquals("Body parts", decodedBody.questionType)
+    assertEquals("👁️", decodedBody.correctAnswer)
+    assertEquals(listOf("👃", "🦶", "👂"), decodedBody.wrongAnswers)
+    assertEquals(listOf("❤️", "👁️", "👃", "🦶", "👂", "🤚"), decodedBody.clueItems)
+    assertEquals(2, decodedBody.version)
+  }
+
+  @Test
+  fun `custom question editor emoji helper scrolls cleanly above save button and supports preset plus custom types`() {
+    var savedQuestion: com.example.model.CustomQuestion? = null
+
+    composeTestRule.setContent {
+      com.example.ui.CustomQuestionEditorDialog(
+        initialQuestion = null,
+        defaultMode = com.example.model.ChallengeMode.PRE_K,
+        existingQuestionTypes = listOf("Science trivia"),
+        onSave = { q, _ -> savedQuestion = q },
+        onDismiss = {},
+      )
+    }
+
+    composeTestRule.waitForIdle()
+
+    // Select a preset question type from dropdown and verify prompt auto-fills
+    composeTestRule.onNodeWithTag("question_type_dropdown").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("question_type_option_missing_letter").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(
+      "Find the missing letter!",
+      composeTestRule
+        .onNodeWithTag("question_prompt_input")
+        .fetchSemanticsNode()
+        .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText]
+        .text,
+    )
+
+    // Switch to "+ Add custom type…" and type a new custom category
+    composeTestRule.onNodeWithTag("question_type_dropdown").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("question_type_add_custom_option").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("question_custom_type_input").performScrollTo().performTextInput("Body parts")
+    composeTestRule.onNodeWithTag("question_custom_type_confirm").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("question_prompt_input").performScrollTo().performTextReplacement("Tap the heart!")
+    composeTestRule.onNodeWithTag("question_clue_input").performScrollTo().performTextInput("❤️, 👁️, 👃, 🦶, 👂, 🤚")
+    composeTestRule.onNodeWithTag("question_correct_input").performScrollTo().performTextInput("❤️")
+    composeTestRule.onNodeWithTag("question_wrong_1_input").performScrollTo().performTextInput("👁️")
+    composeTestRule.onNodeWithTag("question_wrong_2_input").performScrollTo().performTextInput("🦶")
+
+    // Scroll emoji helper bar into view and verify its bounds never overlap the pinned Save button
+    composeTestRule.onNodeWithTag("question_emoji_helper_bar").performScrollTo()
+    composeTestRule.waitForIdle()
+    val emojiBarBounds = composeTestRule.onNodeWithTag("question_emoji_helper_bar").fetchSemanticsNode().boundsInRoot
+    val saveButtonBounds = composeTestRule.onNodeWithTag("question_save_button").fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected emoji helper bar (${emojiBarBounds.bottom}) to sit above save button (${saveButtonBounds.top})",
+      emojiBarBounds.bottom <= saveButtonBounds.top + 1f,
+    )
+
+    composeTestRule.onNodeWithTag("question_save_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertNotNull(savedQuestion)
+    assertEquals("Body parts", savedQuestion!!.questionType)
+    assertEquals("❤️", savedQuestion!!.correctAnswer)
+    assertEquals(listOf("👁️", "🦶"), savedQuestion!!.wrongAnswers)
+    assertEquals(listOf("❤️", "👁️", "👃", "🦶", "👂", "🤚"), savedQuestion!!.clueItems)
+  }
+
+  @Test
+  fun `profile settings mixes multiple topics and preset levels cleanly`() {
+    val profile =
+      com.example.model.KidProfile(
+        id = "p_mix",
+        name = "Alex",
+        avatar = "🦁",
+        challengeMode = com.example.model.ChallengeMode.PRE_K,
+        soundEnabled = true,
+      )
+    var savedModes: Set<com.example.model.ChallengeMode>? = null
+    var savedTopics: Set<com.example.model.PracticeTopic>? = null
+    var savedCustomIds: Set<String>? = null
+    var savedIsOff: Boolean? = null
+
+    composeTestRule.setContent {
+      com.example.ui.SettingsScreen(
+        profile = profile,
+        canRemoveKid = false,
+        onSave = { _, _, _, _ -> },
+        onSaveMixById = { _, _, _, isOff, modes, topics, customIds ->
+          savedIsOff = isOff
+          savedModes = modes
+          savedTopics = topics
+          savedCustomIds = customIds
+        },
+        onAddAnotherKid = {},
+        onRemoveKid = {},
+        onBack = {},
+        syncState = com.example.ui.SyncSettingsUiState(hasAdminPin = true, isAdminUnlocked = true),
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_admin").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_players").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    // Select Spanish Basics + Older Math, then uncheck Pre-K preset so only those mixed topics remain
+    composeTestRule.onNodeWithTag("challenge_topic_spanish_basics").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("challenge_topic_older_math").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("challenge_mode_pre-k").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule
+      .onNodeWithTag("profile_mix_summary_label")
+      .assertTextContains("Targeted Spanish (Basics)", substring = true)
+      .assertTextContains("Older Kids Math", substring = true)
+
+    composeTestRule.onNodeWithTag("settings_save_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertEquals(false, savedIsOff)
+    assertEquals(emptySet<com.example.model.ChallengeMode>(), savedModes)
+    assertEquals(
+      setOf(com.example.model.PracticeTopic.SPANISH_BASICS, com.example.model.PracticeTopic.OLDER_MATH),
+      savedTopics,
+    )
+    assertEquals(emptySet<String>(), savedCustomIds)
+  }
+
+  @Test
+  fun `challenge generator mixes Spanish and older math plus spelling and patterns`() {
+    val spanishPlusOlderMath =
+      (1..40).map {
+        com.example.engine.ChallengeGenerator.nextQuestion(
+          modes = emptySet(),
+          topics =
+            setOf(
+              com.example.model.PracticeTopic.SPANISH_BASICS,
+              com.example.model.PracticeTopic.OLDER_MATH,
+            ),
+        )
+      }
+    assertTrue(spanishPlusOlderMath.all { it.options.contains(it.correct) && it.options.size == 4 })
+    assertTrue(
+      spanishPlusOlderMath.any {
+        it.title.contains("Spanish", ignoreCase = true) ||
+          it.title.contains("mean", ignoreCase = true)
+      }
+    )
+    assertTrue(
+      spanishPlusOlderMath.any {
+        it.title.contains("×") ||
+          it.title.contains("÷") ||
+          it.title.contains("+") ||
+          it.title.contains("−") ||
+          it.title.contains("Round", ignoreCase = true) ||
+          it.title.contains("What is", ignoreCase = true) ||
+          it.title.contains("missing number", ignoreCase = true)
+      }
+    )
+
+    val spellingPlusPatterns =
+      (1..40).map {
+        com.example.engine.ChallengeGenerator.nextQuestion(
+          modes = emptySet(),
+          topics =
+            setOf(
+              com.example.model.PracticeTopic.EARLY_SPELLING,
+              com.example.model.PracticeTopic.PATTERNS,
+            ),
+        )
+      }
+    assertTrue(spellingPlusPatterns.all { it.options.contains(it.correct) && it.options.size == 4 })
+    assertTrue(
+      spellingPlusPatterns.any {
+        it.title.contains("letter", ignoreCase = true) || it.title.contains("Spell", ignoreCase = true)
+      }
+    )
+    assertTrue(spellingPlusPatterns.any { it.title.contains("next", ignoreCase = true) || it.title.contains("pattern", ignoreCase = true) })
+  }
+
+  @Test
+  fun `profile export and Room persistence round-trip multi-level mix and grouped questions with emojis`() =
+    runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db =
+        Room.inMemoryDatabaseBuilder(context, com.example.data.ColorPopDatabase::class.java)
+          .allowMainThreadQueries()
+          .build()
+      try {
+        val repo = com.example.data.ColorPopRepository(db, context)
+        val bodyQ =
+          com.example.model.CustomQuestion(
+            id = "q_emoji_body",
+            prompt = "Find the ear!",
+            clueItems = listOf("❤️", "👁️", "👃", "🦶", "👂", "🤚"),
+            correctAnswer = "👂",
+            wrongAnswers = listOf("👁️", "👃", "🦶"),
+            levels = setOf(com.example.model.ChallengeMode.PRE_K),
+            questionType = "Body parts",
+          )
+        repo.saveCustomQuestion(bodyQ)
+
+        val profile =
+          com.example.model.KidProfile(
+            id = "p_mixed_roundtrip",
+            name = "Maya",
+            avatar = "🦋",
+            challengeMode = com.example.model.ChallengeMode.PRE_K,
+            selectedModes = setOf(com.example.model.ChallengeMode.PRE_K),
+            selectedTopics =
+              setOf(
+                com.example.model.PracticeTopic.SPANISH_BASICS,
+                com.example.model.PracticeTopic.OLDER_MATH,
+              ),
+            customLevelIds = emptySet(),
+            soundEnabled = true,
+          )
+        repo.upsertProfile(profile)
+
+        val bundle = repo.exportProfileBundle(profile.id)
+        assertNotNull(bundle)
+        val encoded = com.example.engine.ProfileExportEngine.encodeProfileToJson(bundle!!)
+        val decoded = com.example.engine.ProfileExportEngine.decodeProfileFromJson(encoded)
+        assertNotNull(decoded)
+        assertEquals(
+          setOf(
+            com.example.model.PracticeTopic.SPANISH_BASICS,
+            com.example.model.PracticeTopic.OLDER_MATH,
+          ),
+          decoded!!.profile.selectedTopics,
+        )
+        assertEquals(setOf(com.example.model.ChallengeMode.PRE_K), decoded.profile.selectedModes)
+        val decodedQ = decoded.customQuestions.firstOrNull { it.id == bodyQ.id }
+        assertNotNull(decodedQ)
+        assertEquals("Body parts", decodedQ!!.questionType)
+        assertEquals("👂", decodedQ.correctAnswer)
+        assertEquals(listOf("❤️", "👁️", "👃", "🦶", "👂", "🤚"), decodedQ.clueItems)
+      } finally {
+        db.close()
+      }
+    }
+
+  @Test
+  fun `custom question editor opens level picker popup to assign presets, built-in topics, and custom levels`() {
+    var savedQuestion: com.example.model.CustomQuestion? = null
+    val customLevel =
+      com.example.model.CustomEducationLevel(
+        id = "lvl_home_mix",
+        name = "Home Mix",
+        topics = setOf(com.example.model.PracticeTopic.SPANISH_BASICS),
+      )
+
+    composeTestRule.setContent {
+      com.example.ui.CustomQuestionEditorDialog(
+        initialQuestion = null,
+        defaultMode = com.example.model.ChallengeMode.PRE_K,
+        customLevels = listOf(customLevel),
+        onSave = { q, _ -> savedQuestion = q },
+        onDismiss = {},
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule
+      .onNodeWithTag("question_levels_summary", useUnmergedTree = true)
+      .assertTextContains("Pre-K", substring = true)
+
+    composeTestRule.onNodeWithTag("question_levels_picker_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("question_level_picker_dialog").assertIsDisplayed()
+
+    // Select a built-in PracticeTopic, another preset, and a custom level, then uncheck Pre-K
+    composeTestRule.onNodeWithTag("question_level_chip_older").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("question_topic_chip_spanish_basics").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("question_topic_chip_early_spelling").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("question_custom_level_chip_lvl_home_mix").performScrollTo().performClick()
+    composeTestRule.onNodeWithTag("question_level_chip_pre-k").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("question_level_picker_done").performClick()
+    composeTestRule.waitForIdle()
+
+    composeTestRule
+      .onNodeWithTag("question_levels_summary", useUnmergedTree = true)
+      .assertTextContains("Targeted Spanish (Basics)", substring = true)
+
+    composeTestRule.onNodeWithTag("question_prompt_input").performScrollTo().performTextInput("Spanish word for hand?")
+    composeTestRule.onNodeWithTag("question_clue_input").performScrollTo().performTextInput("🤚")
+    composeTestRule.onNodeWithTag("question_correct_input").performScrollTo().performTextInput("mano")
+    composeTestRule.onNodeWithTag("question_wrong_1_input").performScrollTo().performTextInput("pie")
+    composeTestRule.onNodeWithTag("question_save_button").performClick()
+    composeTestRule.waitForIdle()
+
+    assertNotNull(savedQuestion)
+    assertEquals(setOf(com.example.model.ChallengeMode.OLDER), savedQuestion!!.levels)
+    assertEquals(
+      setOf(
+        com.example.model.PracticeTopic.SPANISH_BASICS,
+        com.example.model.PracticeTopic.EARLY_SPELLING,
+      ),
+      savedQuestion!!.topics,
+    )
+    assertEquals(setOf("lvl_home_mix"), savedQuestion!!.customLevelIds)
+  }
+
+  @Test
+  fun `custom questions assigned to built-in PracticeTopics export cleanly and route to matching profiles`() =
+    runTest {
+      val context = ApplicationProvider.getApplicationContext<Context>()
+      val db =
+        Room.inMemoryDatabaseBuilder(context, com.example.data.ColorPopDatabase::class.java)
+          .allowMainThreadQueries()
+          .build()
+      try {
+        val repo = com.example.data.ColorPopRepository(db, context)
+        val spanishTopicOnlyQ =
+          com.example.model.CustomQuestion(
+            id = "q_spanish_only_topic",
+            prompt = "Translate ojo!",
+            clueItems = listOf("👁️", "ojo"),
+            correctAnswer = "eye",
+            wrongAnswers = listOf("ear", "nose", "hand"),
+            levels = emptySet(),
+            topics = setOf(com.example.model.PracticeTopic.SPANISH_BASICS),
+            questionType = "Translate to English!",
+          )
+        repo.saveCustomQuestion(spanishTopicOnlyQ)
+
+        val encoded = com.example.engine.QuestionExportEngine.encodeQuestionToJson(spanishTopicOnlyQ)
+        val decoded = com.example.engine.QuestionExportEngine.decodeQuestionFromJson(encoded, preserveEmbeddedId = true)
+        assertNotNull(decoded)
+        assertTrue(decoded!!.levels.isEmpty())
+        assertEquals(setOf(com.example.model.PracticeTopic.SPANISH_BASICS), decoded.topics)
+
+        // A Pre-K-only profile should NOT get a Spanish-Basics-only question
+        val preKResults =
+          (1..40).map {
+            com.example.engine.ChallengeGenerator.nextQuestion(
+              modes = setOf(com.example.model.ChallengeMode.PRE_K),
+              topics = emptySet(),
+              customQuestions = listOf(decoded),
+            )
+          }
+        assertTrue(preKResults.none { it.title == "Translate ojo!" })
+
+        // A profile mixing Targeted Spanish (Basics) SHOULD receive it
+        val spanishResults =
+          (1..60).map {
+            com.example.engine.ChallengeGenerator.nextQuestion(
+              modes = emptySet(),
+              topics = setOf(com.example.model.PracticeTopic.SPANISH_BASICS),
+              customQuestions = listOf(decoded),
+            )
+          }
+        assertTrue(spanishResults.any { it.title == "Translate ojo!" })
+
+        // Verify Room persistence via ProfileExportBundle for a Spanish-Basics profile
+        val spanishProfile =
+          com.example.model.KidProfile(
+            id = "p_spanish_topic",
+            name = "Sofia",
+            avatar = "🦊",
+            challengeMode = com.example.model.ChallengeMode.PRE_K,
+            selectedModes = emptySet(),
+            selectedTopics = setOf(com.example.model.PracticeTopic.SPANISH_BASICS),
+            soundEnabled = true,
+          )
+        repo.upsertProfile(spanishProfile)
+        val bundle = repo.exportProfileBundle(spanishProfile.id)
+        assertNotNull(bundle)
+        assertTrue(bundle!!.customQuestions.any { it.id == spanishTopicOnlyQ.id && it.topics == setOf(com.example.model.PracticeTopic.SPANISH_BASICS) })
+      } finally {
+        db.close()
+      }
+    }
+
+  @Test
+  fun `unlocked kid profile allows basic edits while gating levels add and remove in admin`() {
+    val profile =
+      com.example.model.KidProfile(
+        id = "p1",
+        name = "Leo",
+        avatar = "🦁",
+        challengeMode = com.example.model.ChallengeMode.KINDER,
+        soundEnabled = true,
+      )
+    composeTestRule.setContent {
+      com.example.ui.SettingsScreen(
+        profile = profile,
+        canRemoveKid = true,
+        onSave = { _, _, _, _ -> },
+        onShareProfileMixJson = { _, _, _, _, _, _ -> },
+        onAddAnotherKid = {},
+        onRemoveKid = {},
+        onBack = {},
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_profile").performClick()
+    composeTestRule.waitForIdle()
+
+    // Basic edits & backup remain accessible unlocked
+    composeTestRule.onNodeWithTag("settings_name_input").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_sound_switch").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("profile_readonly_level_badge").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("settings_export_share_profile_button").performScrollTo().assertIsDisplayed()
+
+    // Level chips, add player, and remove player are gated inside Admin -> Player Settings
+    composeTestRule.onNodeWithTag("challenge_mode_kinder").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_add_player_button").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_remove_player_button").assertDoesNotExist()
+  }
+
+  @Test
+  fun `admin player settings defaults dropdown to active player adds kid at top and confirms loud delete warning`() {
+    val p1 =
+      com.example.model.KidProfile(
+        id = "p1",
+        name = "Leo",
+        avatar = "🦁",
+        challengeMode = com.example.model.ChallengeMode.PRE_K,
+        soundEnabled = true,
+      )
+    val p2 =
+      com.example.model.KidProfile(
+        id = "p2",
+        name = "Maya",
+        avatar = "🦄",
+        challengeMode = com.example.model.ChallengeMode.OLDER,
+        soundEnabled = true,
+      )
+    var profilesState by mutableStateOf(listOf(p1, p2))
+    var removedId: String? = null
+    var savedTargetId: String? = null
+    var savedTargetName: String? = null
+
+    composeTestRule.setContent {
+      com.example.ui.SettingsScreen(
+        profile = p2,
+        profiles = profilesState,
+        canRemoveKid = profilesState.size > 1,
+        onSave = { _, _, _, _ -> },
+        onSaveMixById = { targetId, newName, _, _, _, _, _ ->
+          savedTargetId = targetId
+          savedTargetName = newName
+        },
+        onAddPlayerInAdmin = { onCreated ->
+          val p3 =
+            com.example.model.KidProfile(
+              id = "p3",
+              name = "Sam",
+              avatar = "🐸",
+              challengeMode = com.example.model.ChallengeMode.PRE_K,
+              soundEnabled = true,
+            )
+          profilesState = profilesState + p3
+          onCreated("p3")
+        },
+        onRemovePlayerById = { id ->
+          removedId = id
+          profilesState = profilesState.filterNot { it.id == id }
+        },
+        onLoadProfileSummary = { _ ->
+          com.example.data.ProfileSummaryCounts(
+            completedCount = 3,
+            inProgressCount = 1,
+            stickerPageCount = 2,
+            stickerCount = 9,
+          )
+        },
+        onAddAnotherKid = {},
+        onRemoveKid = {},
+        onBack = {},
+        syncState = com.example.ui.SyncSettingsUiState(hasAdminPin = true, isAdminUnlocked = true),
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_admin").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_players").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    // Dropdown defaults to active player (Maya)
+    composeTestRule.onNodeWithTag("admin_player_dropdown").assertTextContains("Maya", substring = true)
+
+    // Switch dropdown to Leo and edit + verify loud delete warning
+    composeTestRule.onNodeWithTag("admin_player_dropdown").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_player_option_p1").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_player_name_input").performScrollTo().performTextReplacement("Leo Updated")
+
+    composeTestRule.onNodeWithTag("admin_remove_player_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_remove_player_dialog").assertIsDisplayed()
+    composeTestRule.onNodeWithText("PERMANENTLY DELETE PROGRESS").assertIsDisplayed()
+    composeTestRule.onNodeWithText("3 completed picture(s)", substring = true).assertIsDisplayed()
+    composeTestRule.onNodeWithTag("admin_confirm_remove_player_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("p1", removedId)
+
+    // Tap top Add Player button -> selects new kid Sam immediately and saves by ID
+    composeTestRule.onNodeWithTag("admin_add_player_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_player_dropdown").assertTextContains("Sam", substring = true)
+    composeTestRule.onNodeWithTag("settings_save_button").performClick()
+    composeTestRule.waitForIdle()
+    assertEquals("p3", savedTargetId)
+    assertEquals("Sam", savedTargetName)
+  }
+
+  @Test
+  fun `subpages show compact inline error banner only when publish fails`() {
+    val profile =
+      com.example.model.KidProfile(
+        id = "p1",
+        name = "Player 1",
+        avatar = "🐱",
+        challengeMode = com.example.model.ChallengeMode.PRE_K,
+        soundEnabled = true,
+      )
+    var syncState by
+      mutableStateOf(
+        com.example.ui.SyncSettingsUiState(
+          hasAdminPin = true,
+          isAdminUnlocked = true,
+          lastPublishStatus = "",
+          lastPublishIsError = false,
+        )
+      )
+
+    composeTestRule.setContent {
+      com.example.ui.SettingsScreen(
+        profile = profile,
+        canRemoveKid = false,
+        onSave = { _, _, _, _ -> },
+        onAddAnotherKid = {},
+        onRemoveKid = {},
+        onBack = {},
+        syncState = syncState,
+      )
+    }
+
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_admin").performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("settings_row_questions").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+
+    // Clean when idle and no error
+    composeTestRule.onNodeWithTag("admin_inline_publish_banner").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_inline_publish_error_banner").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_status_card").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("admin_lock_button").assertDoesNotExist()
+
+    // Error appears compactly inline if publish fails
+    syncState =
+      syncState.copy(
+        lastPublishStatus = "Add your Developer Token (PAT) in Admin → Server first",
+        lastPublishIsError = true,
+      )
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("admin_inline_publish_error_banner").assertIsDisplayed()
   }
 }

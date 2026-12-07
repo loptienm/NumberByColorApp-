@@ -23,6 +23,9 @@ data class ProfileEntity(
   val soundEnabled: Boolean,
   val createdAt: Long = System.currentTimeMillis(),
   val customLevelId: String = "",
+  val challengeModesCsv: String = "",
+  val practiceTopicsCsv: String = "",
+  val customLevelIdsCsv: String = "",
 )
 
 @Entity(tableName = "picture_progress", primaryKeys = ["profileId", "pictureId"])
@@ -94,8 +97,10 @@ data class CustomQuestionEntity(
   val correctAnswer: String,
   val wrongAnswersJson: String,
   val levelsCsv: String,
+  val topicsCsv: String = "",
   val customLevelIdsCsv: String = "",
   val isSentence: Boolean = false,
+  val questionType: String = "",
   val version: Int = 1,
   val createdAt: Long = System.currentTimeMillis(),
 )
@@ -108,8 +113,10 @@ data class SyncedQuestionEntity(
   val correctAnswer: String,
   val wrongAnswersJson: String,
   val levelsCsv: String,
+  val topicsCsv: String = "",
   val customLevelIdsCsv: String = "",
   val isSentence: Boolean = false,
+  val questionType: String = "",
   val version: Int = 1,
   val sourceFileName: String = "",
   val sourceSha: String = "",
@@ -326,7 +333,7 @@ interface SyncedLevelDao {
       CustomEducationLevelEntity::class,
       SyncedEducationLevelEntity::class,
     ],
-  version = 7,
+  version = 9,
   exportSchema = false,
 )
 abstract class ColorPopDatabase : RoomDatabase() {
@@ -515,6 +522,25 @@ abstract class ColorPopDatabase : RoomDatabase() {
         }
       }
 
+    private val MIGRATION_7_8 =
+      object : Migration(7, 8) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE profiles ADD COLUMN challengeModesCsv TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE profiles ADD COLUMN practiceTopicsCsv TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE profiles ADD COLUMN customLevelIdsCsv TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE custom_questions ADD COLUMN questionType TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE synced_questions ADD COLUMN questionType TEXT NOT NULL DEFAULT ''")
+        }
+      }
+
+    private val MIGRATION_8_9 =
+      object : Migration(8, 9) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+          db.execSQL("ALTER TABLE custom_questions ADD COLUMN topicsCsv TEXT NOT NULL DEFAULT ''")
+          db.execSQL("ALTER TABLE synced_questions ADD COLUMN topicsCsv TEXT NOT NULL DEFAULT ''")
+        }
+      }
+
     fun getInstance(context: Context): ColorPopDatabase {
       return instance
         ?: synchronized(this) {
@@ -531,6 +557,8 @@ abstract class ColorPopDatabase : RoomDatabase() {
                 MIGRATION_4_5,
                 MIGRATION_5_6,
                 MIGRATION_6_7,
+                MIGRATION_7_8,
+                MIGRATION_8_9,
               )
               .fallbackToDestructiveMigration(dropAllTables = true)
               .build()

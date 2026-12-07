@@ -33,7 +33,44 @@ data class KidProfile(
   val challengeMode: ChallengeMode,
   val soundEnabled: Boolean,
   val customLevelId: String? = null,
-)
+  val selectedModes: Set<ChallengeMode> =
+    if (challengeMode == ChallengeMode.OFF || !customLevelId.isNullOrBlank()) emptySet()
+    else setOf(challengeMode),
+  val selectedTopics: Set<PracticeTopic> = emptySet(),
+  val customLevelIds: Set<String> =
+    customLevelId?.trim()?.takeIf { it.isNotEmpty() }?.let { setOf(it) } ?: emptySet(),
+) {
+  val isChallengeOff: Boolean
+    get() = challengeMode == ChallengeMode.OFF
+
+  val effectiveModes: Set<ChallengeMode>
+    get() =
+      if (isChallengeOff) emptySet()
+      else selectedModes.filter { it != ChallengeMode.OFF }.toSet()
+
+  val effectiveTopics: Set<PracticeTopic>
+    get() = if (isChallengeOff) emptySet() else selectedTopics
+
+  val effectiveCustomLevelIds: Set<String>
+    get() =
+      if (isChallengeOff) emptySet()
+      else (customLevelIds + listOfNotNull(customLevelId?.trim()?.takeIf { it.isNotEmpty() })).toSet()
+
+  fun levelSummaryLabel(customLevels: List<CustomEducationLevel> = emptyList()): String {
+    if (isChallengeOff) return ChallengeMode.OFF.label
+    val customNamesById = customLevels.associate { it.id to it.name }
+    val parts = buildList {
+      effectiveModes.forEach { add(it.label) }
+      effectiveCustomLevelIds.forEach { id -> add(customNamesById[id] ?: id) }
+      effectiveTopics.forEach { add(it.label) }
+    }
+    return when {
+      parts.isEmpty() -> challengeMode.label
+      parts.size <= 2 -> parts.joinToString(" + ")
+      else -> "${parts.take(2).joinToString(" + ")} +${parts.size - 2}"
+    }
+  }
+}
 
 data class PictureTemplate(
   val id: String,

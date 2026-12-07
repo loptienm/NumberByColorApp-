@@ -12,6 +12,7 @@ import com.example.model.CustomQuestion
 import com.example.model.KID_AVATARS
 import com.example.model.KidProfile
 import com.example.model.PictureTemplate
+import com.example.model.PracticeTopic
 import com.example.model.clampStickerScale
 import java.io.File
 import java.util.UUID
@@ -68,7 +69,7 @@ data class ProfileExportBundle(
 object ProfileExportEngine {
 
   const val FORMAT_MARKER = "colorpop-profile"
-  private const val SCHEMA_VERSION = 1
+  private const val SCHEMA_VERSION = 2
 
   fun shortProfileCode(profileId: String): String {
     val clean = profileId.trim().removePrefix("p_").replace(Regex("[^A-Za-z0-9]"), "")
@@ -114,10 +115,23 @@ object ProfileExportEngine {
         put("name", bundle.profile.name.trim().ifBlank { "Player 1" })
         put("avatar", bundle.profile.avatar.ifBlank { KID_AVATARS.first() })
         put("challengeMode", bundle.profile.challengeMode.key)
+        put("isOff", bundle.profile.isChallengeOff)
         put("soundEnabled", bundle.profile.soundEnabled)
         if (!bundle.profile.customLevelId.isNullOrBlank()) {
           put("customLevelId", bundle.profile.customLevelId.trim())
         }
+        put(
+          "selectedModes",
+          JSONArray().apply { bundle.profile.effectiveModes.forEach { put(it.key) } },
+        )
+        put(
+          "selectedTopics",
+          JSONArray().apply { bundle.profile.effectiveTopics.forEach { put(it.key) } },
+        )
+        put(
+          "customLevelIds",
+          JSONArray().apply { bundle.profile.effectiveCustomLevelIds.forEach { put(it) } },
+        )
       }
     root.put("profile", profileObj)
 
@@ -182,11 +196,10 @@ object ProfileExportEngine {
     }
 
     if (bundle.customQuestions.isNotEmpty()) {
-      val questionsArr = JSONArray()
-      bundle.customQuestions.forEach { q ->
-        questionsArr.put(JSONObject(QuestionExportEngine.encodeQuestionToJson(q)))
-      }
-      root.put("customQuestions", questionsArr)
+      root.put(
+        "customQuestions",
+        JSONObject(QuestionExportEngine.encodeQuestionsToJson(bundle.customQuestions)),
+      )
     }
 
     if (bundle.customTemplates.isNotEmpty()) {
@@ -213,18 +226,82 @@ object ProfileExportEngine {
       if (rawName.isEmpty()) return null
       val profileId = profileObj.optString("id", "").trim().ifBlank { generateProfileId() }
       val avatar = profileObj.optString("avatar", "").trim().ifBlank { KID_AVATARS.first() }
-      val challengeMode = ChallengeMode.fromKey(profileObj.optString("challengeMode", ChallengeMode.PRE_K.key))
+      val rawChallengeMode =
+        ChallengeMode.fromKey(profileObj.optString("challengeMode", ChallengeMode.PRE_K.key))
+      val isOff = profileObj.optBoolean("isOff", rawChallengeMode == ChallengeMode.OFF)
       val soundEnabled = profileObj.optBoolean("soundEnabled", true)
-      val customLevelId = profileObj.optString("customLevelId", "").trim().ifBlank { null }
+      val legacyCustomLevelId = profileObj.optString("customLevelId", "").trim().ifBlank { null }
+
+      val parsedCustomIds =
+        buildSet {
+          val arr = profileObj.optJSONArray("customLevelIds")
+          if (arr != null) {
+            for (i in 0 until arr.length()) {
+              val cid = arr.optString(i, "").trim()
+              if (cid.isNotEmpty()) add(cid)
+            }
+          }
+          if (legacyCustomLevelId != null) add(legacyCustomLevelId)
+        }
+
+      val parsedTopics =
+        buildSet {
+          val arr = profileObj.optJSONArray("selectedTopics")
+          if (arr != null) {
+            for (i in 0 until arr.length()) {
+              PracticeTopic.fromKey(arr.optString(i, "").trim())?.let(::add)
+            }
+          }
+        }
+
+      val parsedModes =
+        if (profileObj.has("selectedModes")) {
+          buildSet {
+            val arr = profileObj.optJSONArray("selectedModes")
+            if (arr != null) {
+              for (i in 0 until arr.length()) {
+                val m = ChallengeMode.fromKey(arr.optString(i, "").trim())
+                if (m != ChallengeMode.OFF) add(m)
+              }
+            }
+          }
+        } else if (!isOff && legacyCustomLevelId == null) {
+          setOf(rawChallengeMode)
+        } else {
+          emptySet()
+        }
+
+      val effectiveCustomIds = if (isOff) emptySet() else parsedCustomIds
+      val effectiveTopics = if (isOff) emptySet() else parsedTopics
+      val effectiveModes =
+        if (isOff) {
+          emptySet()
+        } else if (parsedModes.isEmpty() && effectiveTopics.isEmpty() && effectiveCustomIds.isEmpty()) {
+          setOf(ChallengeMode.PRE_K)
+        } else {
+          parsedModes
+        }
+
+      val resolvedChallengeMode =
+        when {
+          isOff -> ChallengeMode.OFF
+          effectiveModes.isNotEmpty() -> effectiveModes.first()
+          rawChallengeMode != ChallengeMode.OFF -> rawChallengeMode
+          else -> ChallengeMode.PRE_K
+        }
+      val resolvedCustomLevelId = if (isOff) null else effectiveCustomIds.firstOrNull()
 
       val profile =
         KidProfile(
           id = profileId,
           name = rawName,
           avatar = avatar,
-          challengeMode = challengeMode,
+          challengeMode = resolvedChallengeMode,
           soundEnabled = soundEnabled,
-          customLevelId = customLevelId,
+          customLevelId = resolvedCustomLevelId,
+          selectedModes = effectiveModes,
+          selectedTopics = effectiveTopics,
+          customLevelIds = effectiveCustomIds,
         )
 
       val exportedAt = root.optLong("exportedAt", System.currentTimeMillis())
@@ -303,13 +380,25 @@ object ProfileExportEngine {
 
       val customQuestions =
         buildList {
-          val arr = root.optJSONArray("customQuestions") ?: JSONArray()
-          for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            QuestionExportEngine.decodeQuestionFromJson(
-              rawJson = obj.toString(),
-              preserveEmbeddedId = true,
-            )?.let(::add)
+          val qObj = root.optJSONObject("customQuestions")
+          if (qObj != null) {
+            addAll(
+              QuestionExportEngine.decodeQuestionsFromJson(
+                rawJson = qObj.toString(),
+                preserveEmbeddedId = true,
+              )
+            )
+          } else {
+            val arr = root.optJSONArray("customQuestions") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+              val obj = arr.optJSONObject(i) ?: continue
+              addAll(
+                QuestionExportEngine.decodeQuestionsFromJson(
+                  rawJson = obj.toString(),
+                  preserveEmbeddedId = true,
+                )
+              )
+            }
           }
         }
 

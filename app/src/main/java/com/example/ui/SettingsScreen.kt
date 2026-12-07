@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,23 +29,25 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.School
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -62,26 +65,29 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ProfileSummaryCounts
 import com.example.engine.ProfileExportEngine
 import com.example.model.ChallengeMode
 import com.example.model.CustomEducationLevel
 import com.example.model.CustomQuestion
 import com.example.model.KidProfile
 import com.example.model.PictureTemplate
+import com.example.model.PracticeTopic
 import com.example.ui.theme.BlossomTint
-import com.example.ui.theme.CoralError
+import com.example.ui.theme.BorderSoft
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.IndigoContainer
 import com.example.ui.theme.IndigoDeep
 import com.example.ui.theme.IndigoPrimary
 import com.example.ui.theme.SkyTint
+import com.example.ui.theme.SlateInk
 import com.example.ui.theme.SlateMuted
 
 enum class SettingsRoute(val titleRes: Int) {
   ROOT(R.string.settings_title),
   PROFILE(R.string.settings_nav_profile),
   ADMIN_MENU(R.string.settings_nav_admin),
-  SERVER_SETUP(R.string.settings_nav_server),
+  ADMIN_PLAYERS(R.string.settings_nav_players),
   EDUCATION_LEVELS(R.string.settings_nav_levels),
   CUSTOM_QUESTIONS(R.string.settings_nav_questions),
   CUSTOM_PAGES(R.string.settings_nav_pages);
@@ -90,7 +96,7 @@ enum class SettingsRoute(val titleRes: Int) {
     when (this) {
       ROOT -> null
       PROFILE, ADMIN_MENU -> ROOT
-      SERVER_SETUP, EDUCATION_LEVELS, CUSTOM_QUESTIONS, CUSTOM_PAGES -> ADMIN_MENU
+      ADMIN_PLAYERS, EDUCATION_LEVELS, CUSTOM_QUESTIONS, CUSTOM_PAGES -> ADMIN_MENU
     }
 }
 
@@ -106,9 +112,21 @@ fun SettingsScreen(
   routeNonce: Int = 0,
   directProfileBackToExit: Boolean = false,
   profileStatsLabel: String = "",
+  profiles: List<KidProfile> = listOf(profile),
+  onSaveMix: ((name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
+  onSaveMixById: ((profileId: String, name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
+  onAddPlayerInAdmin: ((onCreated: (String) -> Unit) -> Unit)? = null,
+  onRemovePlayerById: ((String) -> Unit)? = null,
+  onToggleSoundById: ((String) -> Unit)? = null,
+  onLoadProfileSummary: (suspend (String) -> ProfileSummaryCounts)? = null,
   onSaveProfileDraftAndAddKid: ((name: String, avatar: String, mode: ChallengeMode, customLevelId: String?) -> Unit)? = null,
+  onSaveProfileMixDraftAndAddKid: ((name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
   onShareProfileJson: ((name: String, avatar: String, mode: ChallengeMode, customLevelId: String?) -> Unit)? = null,
+  onShareProfileMixJson: ((name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
+  onShareProfileMixJsonById: ((profileId: String, name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
   onSaveProfileJsonToUri: ((uri: Uri, name: String, avatar: String, mode: ChallengeMode, customLevelId: String?) -> Unit)? = null,
+  onSaveProfileMixJsonToUri: ((uri: Uri, name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
+  onSaveProfileMixJsonToUriById: ((profileId: String, uri: Uri, name: String, avatar: String, isOff: Boolean, selectedModes: Set<ChallengeMode>, selectedTopics: Set<PracticeTopic>, customLevelIds: Set<String>) -> Unit)? = null,
   onImportProfileFromUri: ((uri: Uri) -> Unit)? = null,
   syncState: SyncSettingsUiState = SyncSettingsUiState(),
   publishableTemplates: List<PictureTemplate> = emptyList(),
@@ -123,6 +141,7 @@ fun SettingsScreen(
   onClearGitHubToken: () -> Unit = {},
   onPublishTemplate: (template: PictureTemplate, syncUrl: String, folder: String) -> Unit = { _, _, _ -> },
   onPublishAll: (templates: List<PictureTemplate>, syncUrl: String, folder: String) -> Unit = { _, _, _ -> },
+  onPushAllLocalToGitHub: ((syncUrl: String, folder: String) -> Unit)? = null,
   customQuestions: List<CustomQuestion> = emptyList(),
   onSaveCustomQuestion: (question: CustomQuestion, editingExisting: CustomQuestion?) -> Unit = { _, _ -> },
   onDeleteCustomQuestion: (String) -> Unit = {},
@@ -158,28 +177,125 @@ fun SettingsScreen(
 
   BackHandler { handleBack() }
 
+  // Basic unlocked active profile draft
   var name by remember(profile.id, profile.name) { mutableStateOf(profile.name) }
   var selectedAvatar by remember(profile.id, profile.avatar) { mutableStateOf(profile.avatar) }
-  var selectedMode by remember(profile.id, profile.challengeMode) {
-    mutableStateOf(profile.challengeMode)
+
+  val activeLevelName =
+    remember(profile, customLevels) {
+      profile.levelSummaryLabel(customLevels)
+    }
+
+  // PIN-gated Admin Player Settings state (defaults to currently active profile)
+  val allProfiles = remember(profiles, profile) { profiles.ifEmpty { listOf(profile) } }
+  var selectedAdminPlayerId by rememberSaveable(profile.id) { mutableStateOf(profile.id) }
+  val selectedAdminPlayer =
+    remember(allProfiles, selectedAdminPlayerId, profile) {
+      allProfiles.firstOrNull { it.id == selectedAdminPlayerId } ?: profile
+    }
+  LaunchedEffect(allProfiles, selectedAdminPlayerId) {
+    if (allProfiles.none { it.id == selectedAdminPlayerId }) {
+      selectedAdminPlayerId = (allProfiles.firstOrNull { it.id == profile.id } ?: allProfiles.first()).id
+    }
   }
-  var selectedCustomLevelId by remember(profile.id, profile.customLevelId) {
-    mutableStateOf(profile.customLevelId)
+
+  var adminPlayerName by remember(selectedAdminPlayer.id, selectedAdminPlayer.name) {
+    mutableStateOf(selectedAdminPlayer.name)
   }
-  var confirmDelete by remember { mutableStateOf(false) }
+  var adminPlayerAvatar by remember(selectedAdminPlayer.id, selectedAdminPlayer.avatar) {
+    mutableStateOf(selectedAdminPlayer.avatar)
+  }
+  var adminChallengeOff by remember(selectedAdminPlayer.id, selectedAdminPlayer.challengeMode) {
+    mutableStateOf(selectedAdminPlayer.isChallengeOff)
+  }
+  var adminSelectedModes by remember(
+    selectedAdminPlayer.id,
+    selectedAdminPlayer.selectedModes,
+    selectedAdminPlayer.challengeMode,
+  ) {
+    mutableStateOf(selectedAdminPlayer.effectiveModes)
+  }
+  var adminSelectedTopics by remember(selectedAdminPlayer.id, selectedAdminPlayer.selectedTopics) {
+    mutableStateOf(selectedAdminPlayer.effectiveTopics)
+  }
+  var adminSelectedCustomLevelIds by remember(
+    selectedAdminPlayer.id,
+    selectedAdminPlayer.customLevelIds,
+    selectedAdminPlayer.customLevelId,
+  ) {
+    mutableStateOf(selectedAdminPlayer.effectiveCustomLevelIds)
+  }
+
+  val adminDraftProfile =
+    remember(
+      selectedAdminPlayer,
+      adminPlayerName,
+      adminPlayerAvatar,
+      adminChallengeOff,
+      adminSelectedModes,
+      adminSelectedTopics,
+      adminSelectedCustomLevelIds,
+    ) {
+      val effModes = if (adminChallengeOff) emptySet() else adminSelectedModes
+      val effTopics = if (adminChallengeOff) emptySet() else adminSelectedTopics
+      val effCustomIds = if (adminChallengeOff) emptySet() else adminSelectedCustomLevelIds
+      val primaryMode =
+        when {
+          adminChallengeOff -> ChallengeMode.OFF
+          effModes.isNotEmpty() -> effModes.first()
+          else -> ChallengeMode.PRE_K
+        }
+      selectedAdminPlayer.copy(
+        name = adminPlayerName.trim().ifBlank { selectedAdminPlayer.name },
+        avatar = adminPlayerAvatar,
+        challengeMode = primaryMode,
+        customLevelId = effCustomIds.firstOrNull(),
+        selectedModes = effModes,
+        selectedTopics = effTopics,
+        customLevelIds = effCustomIds,
+      )
+    }
+
+  val adminLevelName =
+    remember(adminDraftProfile, customLevels) {
+      adminDraftProfile.levelSummaryLabel(customLevels)
+    }
 
   val saveProfileFileLauncher =
     rememberLauncherForActivityResult(
       contract = ActivityResultContracts.CreateDocument("application/json"),
     ) { destUri ->
       if (destUri != null) {
-        onSaveProfileJsonToUri?.invoke(
-          destUri,
-          name,
-          selectedAvatar,
-          selectedMode,
-          selectedCustomLevelId,
-        )
+        if (currentRoute == SettingsRoute.ADMIN_PLAYERS && onSaveProfileMixJsonToUriById != null) {
+          onSaveProfileMixJsonToUriById(
+            selectedAdminPlayer.id,
+            destUri,
+            adminPlayerName,
+            adminPlayerAvatar,
+            adminChallengeOff,
+            adminSelectedModes,
+            adminSelectedTopics,
+            adminSelectedCustomLevelIds,
+          )
+        } else if (onSaveProfileMixJsonToUri != null) {
+          onSaveProfileMixJsonToUri(
+            destUri,
+            name,
+            selectedAvatar,
+            profile.isChallengeOff,
+            profile.effectiveModes,
+            profile.effectiveTopics,
+            profile.effectiveCustomLevelIds,
+          )
+        } else {
+          onSaveProfileJsonToUri?.invoke(
+            destUri,
+            name,
+            selectedAvatar,
+            profile.challengeMode,
+            profile.customLevelId,
+          )
+        }
       }
     }
 
@@ -195,25 +311,27 @@ fun SettingsScreen(
   var syncUrl by remember(syncState.sourceUrl) { mutableStateOf(syncState.sourceUrl) }
   var wifiOnlyAutoSync by remember(syncState.wifiOnlyAutoSync) { mutableStateOf(syncState.wifiOnlyAutoSync) }
   var patInput by remember { mutableStateOf("") }
-  var publishFolder by remember(syncState.publishFolder) { mutableStateOf(syncState.publishFolder) }
+  val fixedPublishFolder = syncState.publishFolder.ifBlank { "pages" }
   var showChangePinDialog by remember { mutableStateOf(false) }
   var showQuestionEditor by remember { mutableStateOf(false) }
   var editingQuestion by remember { mutableStateOf<CustomQuestion?>(null) }
   var showLevelEditor by remember { mutableStateOf(false) }
   var editingLevel by remember { mutableStateOf<CustomEducationLevel?>(null) }
 
-  val activeLevelName =
-    remember(selectedCustomLevelId, customLevels, selectedMode) {
-      customLevels.firstOrNull { it.id == selectedCustomLevelId }?.name ?: selectedMode.label
-    }
-
   fun persistPendingConfig() {
     onSaveSyncSettings(syncUrl, wifiOnlyAutoSync)
     if (syncState.isAdminUnlocked) {
-      onSaveGitHubPublishConfig(patInput.ifBlank { null }, publishFolder)
+      onSaveGitHubPublishConfig(patInput.ifBlank { null }, fixedPublishFolder)
       if (patInput.isNotBlank()) patInput = ""
     }
   }
+
+  val headerSubtitle =
+    if (currentRoute == SettingsRoute.ADMIN_PLAYERS) {
+      "$adminPlayerAvatar ${adminPlayerName.ifBlank { selectedAdminPlayer.name }} • $adminLevelName"
+    } else {
+      "$selectedAvatar ${name.ifBlank { profile.name }} • $activeLevelName"
+    }
 
   Column(
     modifier =
@@ -254,7 +372,7 @@ fun SettingsScreen(
             overflow = TextOverflow.Ellipsis,
           )
           Text(
-            text = "$selectedAvatar ${name.ifBlank { profile.name }} • $activeLevelName",
+            text = headerSubtitle,
             style = MaterialTheme.typography.bodyMedium,
             color = IndigoPrimary,
             maxLines = 1,
@@ -265,7 +383,28 @@ fun SettingsScreen(
         Button(
           onClick = {
             persistPendingConfig()
-            onSave(name, selectedAvatar, selectedMode, selectedCustomLevelId)
+            if (currentRoute == SettingsRoute.ADMIN_PLAYERS && onSaveMixById != null) {
+              onSaveMixById(
+                selectedAdminPlayer.id,
+                adminPlayerName,
+                adminPlayerAvatar,
+                adminChallengeOff,
+                adminSelectedModes,
+                adminSelectedTopics,
+                adminSelectedCustomLevelIds,
+              )
+            } else if (onSaveMix != null) {
+              onSaveMix(
+                name,
+                selectedAvatar,
+                profile.isChallengeOff,
+                profile.effectiveModes,
+                profile.effectiveTopics,
+                profile.effectiveCustomLevelIds,
+              )
+            } else {
+              onSave(name, selectedAvatar, profile.challengeMode, profile.customLevelId)
+            }
           },
           modifier = Modifier.height(44.dp).testTag("settings_save_button"),
           shape = RoundedCornerShape(14.dp),
@@ -318,6 +457,13 @@ fun SettingsScreen(
               )
             }
             SettingsRoute.PROFILE -> {
+              val activeDraft =
+                remember(profile, name, selectedAvatar) {
+                  profile.copy(
+                    name = name.trim().ifBlank { profile.name },
+                    avatar = selectedAvatar,
+                  )
+                }
               ProfileSettingsPage(
                 profileId = profile.id,
                 profileStatsLabel = profileStatsLabel,
@@ -325,37 +471,39 @@ fun SettingsScreen(
                 onNameChange = { name = it },
                 selectedAvatar = selectedAvatar,
                 onSelectAvatar = { selectedAvatar = it },
-                selectedMode = selectedMode,
-                selectedCustomLevelId = selectedCustomLevelId,
-                customLevels = customLevels,
-                onSelectLevel = { mode, customId ->
-                  selectedMode = mode
-                  selectedCustomLevelId = customId
-                },
+                activeMixSummary = activeLevelName,
                 soundEnabled = profile.soundEnabled,
                 onToggleSound = onToggleSound,
-                canRemoveKid = canRemoveKid,
-                onAddKidClick = {
-                  persistPendingConfig()
-                  if (onSaveProfileDraftAndAddKid != null) {
-                    onSaveProfileDraftAndAddKid(name, selectedAvatar, selectedMode, selectedCustomLevelId)
-                  } else {
-                    onSave(name, selectedAvatar, selectedMode, selectedCustomLevelId)
-                    onAddAnotherKid()
-                  }
-                },
-                onRequestRemoveKid = { confirmDelete = true },
                 onShareProfileClick =
-                  if (onShareProfileJson != null) {
-                    { onShareProfileJson(name, selectedAvatar, selectedMode, selectedCustomLevelId) }
-                  } else null,
-                onSaveProfileFileClick =
-                  if (onSaveProfileJsonToUri != null) {
-                    {
-                      val suggested =
-                        ProfileExportEngine.suggestedFileName(
-                          profile.copy(name = name.trim().ifBlank { profile.name })
+                  when {
+                    onShareProfileMixJson != null -> {
+                      {
+                        onShareProfileMixJson(
+                          name,
+                          selectedAvatar,
+                          profile.isChallengeOff,
+                          profile.effectiveModes,
+                          profile.effectiveTopics,
+                          profile.effectiveCustomLevelIds,
                         )
+                      }
+                    }
+                    onShareProfileJson != null -> {
+                      {
+                        onShareProfileJson(
+                          name,
+                          selectedAvatar,
+                          profile.challengeMode,
+                          profile.customLevelId,
+                        )
+                      }
+                    }
+                    else -> null
+                  },
+                onSaveProfileFileClick =
+                  if (onSaveProfileMixJsonToUri != null || onSaveProfileJsonToUri != null) {
+                    {
+                      val suggested = ProfileExportEngine.suggestedFileName(activeDraft)
                       saveProfileFileLauncher.launch(suggested)
                     }
                   } else null,
@@ -376,40 +524,21 @@ fun SettingsScreen(
               } else {
                 AdminHubMenu(
                   syncState = syncState,
-                  publishFolder = publishFolder,
+                  activeProfile = profile,
+                  profilesCount = allProfiles.size,
                   customLevelsCount = customLevels.size,
                   customQuestionsCount = customQuestions.size,
-                  pendingPagesCount = publishableTemplates.size,
                   syncedPagesCount = syncedTemplates.size,
-                  onChangePin = { showChangePinDialog = true },
-                  onLockAdmin = onLockAdmin,
-                  onOpenServer = { currentRoute = SettingsRoute.SERVER_SETUP },
-                  onOpenLevels = { currentRoute = SettingsRoute.EDUCATION_LEVELS },
-                  onOpenQuestions = { currentRoute = SettingsRoute.CUSTOM_QUESTIONS },
-                  onOpenPages = { currentRoute = SettingsRoute.CUSTOM_PAGES },
-                )
-              }
-            }
-            SettingsRoute.SERVER_SETUP -> {
-              if (!syncState.isAdminUnlocked) {
-                ParentPinGatePanel(
-                  hasExistingPin = syncState.hasAdminPin,
-                  onSetupPin = onSetupAdminPin,
-                  onVerifyPin = onVerifyAdminPin,
-                  onResetPinAndToken = onResetAdminPin,
-                )
-              } else {
-                ServerSettingsPage(
-                  syncState = syncState,
                   syncUrl = syncUrl,
                   onSyncUrlChange = { syncUrl = it },
                   wifiOnlyAutoSync = wifiOnlyAutoSync,
-                  onWifiOnlyChange = { wifiOnlyAutoSync = it },
+                  onWifiOnlyChange = { checked ->
+                    wifiOnlyAutoSync = checked
+                    onSaveSyncSettings(syncUrl, checked)
+                  },
                   patInput = patInput,
                   onPatInputChange = { patInput = it },
-                  publishFolder = publishFolder,
-                  onPublishFolderChange = { publishFolder = it },
-                  onSaveConfig = { persistPendingConfig() },
+                  onSaveServerConfig = { persistPendingConfig() },
                   onClearToken = {
                     patInput = ""
                     onClearGitHubToken()
@@ -418,8 +547,146 @@ fun SettingsScreen(
                     onSaveSyncSettings(syncUrl, wifiOnlyAutoSync)
                     onSyncNow(syncUrl)
                   },
+                  onPushAll = {
+                    persistPendingConfig()
+                    if (onPushAllLocalToGitHub != null) {
+                      onPushAllLocalToGitHub(syncUrl, fixedPublishFolder)
+                    }
+                  },
                   onChangePin = { showChangePinDialog = true },
                   onLockAdmin = onLockAdmin,
+                  onOpenPlayers = {
+                    selectedAdminPlayerId = profile.id
+                    currentRoute = SettingsRoute.ADMIN_PLAYERS
+                  },
+                  onOpenLevels = { currentRoute = SettingsRoute.EDUCATION_LEVELS },
+                  onOpenQuestions = { currentRoute = SettingsRoute.CUSTOM_QUESTIONS },
+                  onOpenPages = { currentRoute = SettingsRoute.CUSTOM_PAGES },
+                )
+              }
+            }
+            SettingsRoute.ADMIN_PLAYERS -> {
+              if (!syncState.isAdminUnlocked) {
+                ParentPinGatePanel(
+                  hasExistingPin = syncState.hasAdminPin,
+                  onSetupPin = onSetupAdminPin,
+                  onVerifyPin = onVerifyAdminPin,
+                  onResetPinAndToken = onResetAdminPin,
+                )
+              } else {
+                AdminPlayersSettingsPage(
+                  profiles = allProfiles,
+                  activeProfileId = profile.id,
+                  selectedPlayer = selectedAdminPlayer,
+                  name = adminPlayerName,
+                  onNameChange = { adminPlayerName = it },
+                  selectedAvatar = adminPlayerAvatar,
+                  onSelectAvatar = { adminPlayerAvatar = it },
+                  isOff = adminChallengeOff,
+                  selectedModes = adminSelectedModes,
+                  selectedTopics = adminSelectedTopics,
+                  selectedCustomLevelIds = adminSelectedCustomLevelIds,
+                  customLevels = customLevels,
+                  activeMixSummary = adminLevelName,
+                  onSelectPlayer = { chosenId -> selectedAdminPlayerId = chosenId },
+                  onAddPlayerClick = {
+                    if (onAddPlayerInAdmin != null) {
+                      onAddPlayerInAdmin { createdId ->
+                        selectedAdminPlayerId = createdId
+                      }
+                    } else {
+                      onAddAnotherKid()
+                    }
+                  },
+                  onConfirmRemovePlayer = { targetId ->
+                    if (onRemovePlayerById != null) {
+                      onRemovePlayerById(targetId)
+                    } else if (canRemoveKid && targetId == profile.id) {
+                      onRemoveKid()
+                    }
+                  },
+                  onSelectOff = { adminChallengeOff = true },
+                  onToggleMode = { mode ->
+                    if (adminChallengeOff) {
+                      adminChallengeOff = false
+                      adminSelectedModes = setOf(mode)
+                    } else if (mode in adminSelectedModes) {
+                      val remaining = (adminSelectedModes - mode).size + adminSelectedTopics.size + adminSelectedCustomLevelIds.size
+                      if (remaining > 0) adminSelectedModes = adminSelectedModes - mode
+                    } else {
+                      adminSelectedModes = adminSelectedModes + mode
+                    }
+                  },
+                  onToggleTopic = { topic ->
+                    if (adminChallengeOff) {
+                      adminChallengeOff = false
+                      adminSelectedTopics = setOf(topic)
+                    } else if (topic in adminSelectedTopics) {
+                      val remaining = adminSelectedModes.size + (adminSelectedTopics - topic).size + adminSelectedCustomLevelIds.size
+                      if (remaining > 0) adminSelectedTopics = adminSelectedTopics - topic
+                    } else {
+                      adminSelectedTopics = adminSelectedTopics + topic
+                    }
+                  },
+                  onToggleCustomLevel = { lvlId ->
+                    if (adminChallengeOff) {
+                      adminChallengeOff = false
+                      adminSelectedCustomLevelIds = setOf(lvlId)
+                    } else if (lvlId in adminSelectedCustomLevelIds) {
+                      val remaining = adminSelectedModes.size + adminSelectedTopics.size + (adminSelectedCustomLevelIds - lvlId).size
+                      if (remaining > 0) adminSelectedCustomLevelIds = adminSelectedCustomLevelIds - lvlId
+                    } else {
+                      adminSelectedCustomLevelIds = adminSelectedCustomLevelIds + lvlId
+                    }
+                  },
+                  onToggleSound = {
+                    if (onToggleSoundById != null) {
+                      onToggleSoundById(selectedAdminPlayer.id)
+                    } else {
+                      onToggleSound()
+                    }
+                  },
+                  onLoadProfileSummary = onLoadProfileSummary,
+                  onShareProfileClick =
+                    when {
+                      onShareProfileMixJsonById != null -> {
+                        {
+                          onShareProfileMixJsonById(
+                            selectedAdminPlayer.id,
+                            adminPlayerName,
+                            adminPlayerAvatar,
+                            adminChallengeOff,
+                            adminSelectedModes,
+                            adminSelectedTopics,
+                            adminSelectedCustomLevelIds,
+                          )
+                        }
+                      }
+                      onShareProfileMixJson != null -> {
+                        {
+                          onShareProfileMixJson(
+                            adminPlayerName,
+                            adminPlayerAvatar,
+                            adminChallengeOff,
+                            adminSelectedModes,
+                            adminSelectedTopics,
+                            adminSelectedCustomLevelIds,
+                          )
+                        }
+                      }
+                      else -> null
+                    },
+                  onSaveProfileFileClick =
+                    if (onSaveProfileMixJsonToUriById != null || onSaveProfileMixJsonToUri != null) {
+                      {
+                        val suggested = ProfileExportEngine.suggestedFileName(adminDraftProfile)
+                        saveProfileFileLauncher.launch(suggested)
+                      }
+                    } else null,
+                  onImportProfileClick =
+                    if (onImportProfileFromUri != null) {
+                      { importProfileFileLauncher.launch(arrayOf("application/json", "*/*")) }
+                    } else null,
                 )
               }
             }
@@ -432,8 +699,8 @@ fun SettingsScreen(
                   onResetPinAndToken = onResetAdminPin,
                 )
               } else {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                  AdminUnlockedBar(onChangePin = {}, onLockAdmin = onLockAdmin, showChangePin = false)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  PublishStatusBanner(syncState = syncState)
                   SettingsSectionCard {
                     CustomLevelsAdminSection(
                       levels = customLevels,
@@ -450,15 +717,14 @@ fun SettingsScreen(
                       onDeleteOrRevertLevel = onDeleteCustomLevel,
                       onPublishLevel = { lvl ->
                         persistPendingConfig()
-                        onPublishLevel(lvl, syncUrl, publishFolder)
+                        onPublishLevel(lvl, syncUrl, fixedPublishFolder)
                       },
                       onPublishAllLevels = { list ->
                         persistPendingConfig()
-                        onPublishAllLevels(list, syncUrl, publishFolder)
+                        onPublishAllLevels(list, syncUrl, fixedPublishFolder)
                       },
                     )
                   }
-                  SyncStatusCard(syncState = syncState)
                 }
               }
             }
@@ -471,8 +737,8 @@ fun SettingsScreen(
                   onResetPinAndToken = onResetAdminPin,
                 )
               } else {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                  AdminUnlockedBar(onChangePin = {}, onLockAdmin = onLockAdmin, showChangePin = false)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                  PublishStatusBanner(syncState = syncState)
                   SettingsSectionCard {
                     CustomQuestionsAdminSection(
                       questions = customQuestions,
@@ -488,16 +754,15 @@ fun SettingsScreen(
                       onDeleteOrRevertQuestion = onDeleteCustomQuestion,
                       onPublishQuestion = { q ->
                         persistPendingConfig()
-                        onPublishQuestion(q, syncUrl, publishFolder)
+                        onPublishQuestion(q, syncUrl, fixedPublishFolder)
                       },
                       onPublishAllQuestions = { qList ->
                         persistPendingConfig()
-                        onPublishAllQuestions(qList, syncUrl, publishFolder)
+                        onPublishAllQuestions(qList, syncUrl, fixedPublishFolder)
                       },
                       customLevels = customLevels,
                     )
                   }
-                  SyncStatusCard(syncState = syncState)
                 }
               }
             }
@@ -514,19 +779,14 @@ fun SettingsScreen(
                   syncState = syncState,
                   publishableTemplates = publishableTemplates,
                   syncedTemplates = syncedTemplates,
-                  onSyncNow = {
-                    onSaveSyncSettings(syncUrl, wifiOnlyAutoSync)
-                    onSyncNow(syncUrl)
-                  },
                   onPublishTemplate = { tpl ->
                     persistPendingConfig()
-                    onPublishTemplate(tpl, syncUrl, publishFolder)
+                    onPublishTemplate(tpl, syncUrl, fixedPublishFolder)
                   },
                   onPublishAll = { list ->
                     persistPendingConfig()
-                    onPublishAll(list, syncUrl, publishFolder)
+                    onPublishAll(list, syncUrl, fixedPublishFolder)
                   },
-                  onLockAdmin = onLockAdmin,
                 )
               }
             }
@@ -548,16 +808,26 @@ fun SettingsScreen(
   }
 
   if (showQuestionEditor) {
+    val savedCustomTypes =
+      remember(customQuestions) {
+        customQuestions
+          .map { it.effectiveQuestionType() }
+          .filter { it.isNotBlank() }
+          .distinctBy { it.lowercase() }
+      }
+    val defaultTargetMode =
+      profile.effectiveModes.firstOrNull() ?: profile.challengeMode.takeIf { it != ChallengeMode.OFF } ?: ChallengeMode.PRE_K
     CustomQuestionEditorDialog(
       initialQuestion = editingQuestion,
-      defaultMode = selectedMode,
+      defaultMode = defaultTargetMode,
       onSave = onSaveCustomQuestion,
       onDismiss = {
         showQuestionEditor = false
         editingQuestion = null
       },
       customLevels = customLevels,
-      defaultCustomLevelId = selectedCustomLevelId,
+      defaultCustomLevelId = profile.effectiveCustomLevelIds.firstOrNull() ?: profile.customLevelId,
+      existingQuestionTypes = savedCustomTypes,
     )
   }
 
@@ -572,25 +842,6 @@ fun SettingsScreen(
       },
       onVerifyPin = { false },
       onDismiss = { showChangePinDialog = false },
-    )
-  }
-
-  if (confirmDelete) {
-    AlertDialog(
-      onDismissRequest = { confirmDelete = false },
-      title = { Text("Remove ${profile.name}?") },
-      text = { Text("This will remove ${profile.name}'s saved pictures and stickers.") },
-      confirmButton = {
-        TextButton(
-          onClick = {
-            confirmDelete = false
-            onRemoveKid()
-          }
-        ) {
-          Text("Remove", color = CoralError, fontWeight = FontWeight.Bold)
-        }
-      },
-      dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
     )
   }
 }
@@ -625,7 +876,7 @@ private fun SettingsRootMenu(
       )
       SettingsMenuRow(
         title = stringResource(R.string.settings_nav_admin),
-        subtitle = "Server setup, education levels, custom questions & pages",
+        subtitle = "Players, content sync & push, and server token",
         icon = Icons.Filled.AdminPanelSettings,
         onClick = onOpenAdmin,
         testTag = "settings_row_admin",
@@ -653,43 +904,175 @@ private fun SettingsRootMenu(
 @Composable
 private fun AdminHubMenu(
   syncState: SyncSettingsUiState,
-  publishFolder: String,
+  activeProfile: KidProfile,
+  profilesCount: Int,
   customLevelsCount: Int,
   customQuestionsCount: Int,
-  pendingPagesCount: Int,
   syncedPagesCount: Int,
+  syncUrl: String,
+  onSyncUrlChange: (String) -> Unit,
+  wifiOnlyAutoSync: Boolean,
+  onWifiOnlyChange: (Boolean) -> Unit,
+  patInput: String,
+  onPatInputChange: (String) -> Unit,
+  onSaveServerConfig: () -> Unit,
+  onClearToken: () -> Unit,
+  onSyncNow: () -> Unit,
+  onPushAll: () -> Unit,
   onChangePin: () -> Unit,
   onLockAdmin: () -> Unit,
-  onOpenServer: () -> Unit,
+  onOpenPlayers: () -> Unit,
   onOpenLevels: () -> Unit,
   onOpenQuestions: () -> Unit,
   onOpenPages: () -> Unit,
 ) {
-  val normalizedFolder = publishFolder.trim('/').ifBlank { "root" }
+  val totalPending = syncState.totalPendingPushCount
+  val pendingSummaryText =
+    if (totalPending > 0) {
+      "To push: ${syncState.pendingLevelsCount} level(s) • ${syncState.pendingQuestionsCount} question(s) • ${syncState.pendingPagesCount} page(s)"
+    } else {
+      "All local levels, questions & pages are synced"
+    }
+
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     AdminUnlockedBar(onChangePin = onChangePin, onLockAdmin = onLockAdmin, showChangePin = true)
 
-    SettingsSectionCard {
+    // 1. Parallel Players Card
+    SettingsSectionCard(modifier = Modifier.testTag("admin_card_players")) {
       Text(
-        text = "Admin",
+        text = "Players",
         style = MaterialTheme.typography.titleLarge,
         color = IndigoDeep,
       )
       SettingsMenuRow(
-        title = stringResource(R.string.settings_nav_server),
-        subtitle = "GitHub repo URL, PAT token, folder ($normalizedFolder) & Wi-Fi sync",
-        icon = Icons.Filled.CloudSync,
-        onClick = onOpenServer,
-        testTag = "settings_row_server",
-        badgeText = if (syncState.hasPublishToken) "PAT set" else null,
+        title = stringResource(R.string.settings_nav_players),
+        subtitle = "$profilesCount player(s) • Active: ${activeProfile.avatar} ${activeProfile.name}",
+        icon = Icons.Filled.Group,
+        onClick = onOpenPlayers,
+        testTag = "settings_row_players",
+        badgeText = "$profilesCount",
       )
+    }
+
+    // 2. Parallel Content Card (Sync + Push All + Levels / Questions / Pages together)
+    SettingsSectionCard(modifier = Modifier.testTag("admin_card_content")) {
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+      ) {
+        Text(
+          text = "Content",
+          style = MaterialTheme.typography.titleLarge,
+          color = IndigoDeep,
+        )
+        if (totalPending > 0) {
+          Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = IndigoContainer,
+          ) {
+            Text(
+              text = "$totalPending to push",
+              style = MaterialTheme.typography.labelMedium,
+              color = IndigoDeep,
+              fontWeight = FontWeight.Bold,
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            )
+          }
+        }
+      }
+
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFF8FAFC),
+        border = BorderStroke(1.dp, BorderSoft),
+        modifier = Modifier.fillMaxWidth().testTag("admin_pending_summary"),
+      ) {
+        Column(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+          Text(
+            text = pendingSummaryText,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (totalPending > 0) IndigoDeep else SlateInk,
+          )
+          Text(
+            text = "Cached offline: ${syncState.syncedLevelsCount} level(s) • ${syncState.syncedQuestionsCount} question(s) • ${syncState.syncedCount} page(s)",
+            style = MaterialTheme.typography.bodySmall,
+            color = SlateMuted,
+          )
+        }
+      }
+
+      Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        OutlinedButton(
+          onClick = onSyncNow,
+          enabled = !syncState.isSyncing && !syncState.isPublishing,
+          modifier = Modifier.weight(1f).height(48.dp).testTag("settings_sync_now_button"),
+          shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp),
+        ) {
+          if (syncState.isSyncing) {
+            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+          } else {
+            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+          }
+          Spacer(modifier = Modifier.width(6.dp))
+          Text(stringResource(R.string.sync_now), maxLines = 1, softWrap = false)
+        }
+
+        Button(
+          onClick = onPushAll,
+          enabled = totalPending > 0 && !syncState.isPublishing && !syncState.isSyncing,
+          modifier = Modifier.weight(1f).height(48.dp).testTag("admin_push_all_button"),
+          shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 10.dp),
+        ) {
+          if (syncState.isPublishingAll) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp,
+              color = Color.White,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = syncState.publishProgressText.ifBlank { "Pushing…" },
+              maxLines = 1,
+              softWrap = false,
+            )
+          } else {
+            Icon(Icons.Filled.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text =
+                if (totalPending > 0) "${stringResource(R.string.push_all)} ($totalPending)"
+                else stringResource(R.string.push_all),
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
+          }
+        }
+      }
+
       SettingsMenuRow(
         title = stringResource(R.string.settings_nav_levels),
         subtitle = "Create practice targets & assign built-in topics or questions",
         icon = Icons.Filled.School,
         onClick = onOpenLevels,
         testTag = "settings_row_levels",
-        badgeText = if (customLevelsCount > 0) "$customLevelsCount" else null,
+        badgeText =
+          when {
+            syncState.pendingLevelsCount > 0 -> "${syncState.pendingLevelsCount} to push"
+            customLevelsCount > 0 -> "$customLevelsCount"
+            else -> null
+          },
       )
       SettingsMenuRow(
         title = stringResource(R.string.settings_nav_questions),
@@ -697,23 +1080,42 @@ private fun AdminHubMenu(
         icon = Icons.Filled.Quiz,
         onClick = onOpenQuestions,
         testTag = "settings_row_questions",
-        badgeText = if (customQuestionsCount > 0) "$customQuestionsCount" else null,
+        badgeText =
+          when {
+            syncState.pendingQuestionsCount > 0 -> "${syncState.pendingQuestionsCount} to push"
+            customQuestionsCount > 0 -> "$customQuestionsCount"
+            else -> null
+          },
       )
       SettingsMenuRow(
         title = stringResource(R.string.settings_nav_pages),
-        subtitle = "Sync & publish coloring pages ($pendingPagesCount pending, $syncedPagesCount synced)",
+        subtitle = "Inspect & publish custom or synced coloring pages",
         icon = Icons.Filled.Palette,
         onClick = onOpenPages,
         testTag = "settings_row_pages",
         badgeText =
           when {
-            pendingPagesCount > 0 -> "$pendingPagesCount new"
+            syncState.pendingPagesCount > 0 -> "${syncState.pendingPagesCount} to push"
             syncedPagesCount > 0 -> "$syncedPagesCount"
             else -> null
           },
       )
     }
 
+    // 3. Parallel Server Card (Wi-Fi sync + Developer Token + Optional collapsed Custom URL)
+    AdminServerCard(
+      syncState = syncState,
+      syncUrl = syncUrl,
+      onSyncUrlChange = onSyncUrlChange,
+      wifiOnlyAutoSync = wifiOnlyAutoSync,
+      onWifiOnlyChange = onWifiOnlyChange,
+      patInput = patInput,
+      onPatInputChange = onPatInputChange,
+      onSaveConfig = onSaveServerConfig,
+      onClearToken = onClearToken,
+    )
+
+    // 4. Full Status Readout (top-level only)
     SyncStatusCard(syncState = syncState)
   }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
@@ -30,13 +32,20 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEmotions
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -74,6 +83,9 @@ import com.example.engine.QuestionExportEngine
 import com.example.model.ChallengeMode
 import com.example.model.CustomEducationLevel
 import com.example.model.CustomQuestion
+import com.example.model.PracticeTopic
+import com.example.model.QuestionTypePreset
+import com.example.model.safeTruncateForEmoji
 import com.example.ui.theme.BorderSoft
 import com.example.ui.theme.CoralError
 import com.example.ui.theme.EmeraldSuccess
@@ -109,9 +121,10 @@ fun CustomQuestionsAdminSection(
   val levelNamesById = remember(customLevels) { customLevels.associate { it.id to it.name } }
 
   fun formatAssignedLevels(q: CustomQuestion): String {
-    val builtIn = q.levels.map { it.name.replace('_', '-') }
+    val builtIn = q.levels.map { it.label }
+    val topics = q.topics.map { it.label }
     val custom = q.customLevelIds.map { id -> levelNamesById[id] ?: id }
-    return (builtIn + custom).joinToString(", ").ifEmpty { "Pre-K" }
+    return (builtIn + topics + custom).joinToString(", ").ifEmpty { "Pre-K" }
   }
 
   Column(modifier = Modifier.fillMaxWidth()) {
@@ -240,8 +253,10 @@ fun CustomQuestionsAdminSection(
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
+                val typeBadge = q.questionType.trim().takeIf { it.isNotEmpty() && !it.equals(q.prompt.trim(), ignoreCase = true) }
+                val metaPrefix = if (typeBadge != null) "$typeBadge • ${formatAssignedLevels(q)}" else formatAssignedLevels(q)
                 Text(
-                  text = "${formatAssignedLevels(q)} • Answer: ${q.correctAnswer}",
+                  text = "$metaPrefix • Answer: ${q.correctAnswer}",
                   style = MaterialTheme.typography.bodySmall,
                   color = SlateMuted,
                   maxLines = 1,
@@ -335,8 +350,10 @@ fun CustomQuestionsAdminSection(
                     overflow = TextOverflow.Ellipsis,
                   )
                 }
+                val syncedTypeBadge = q.questionType.trim().takeIf { it.isNotEmpty() && !it.equals(q.prompt.trim(), ignoreCase = true) }
+                val syncedMetaPrefix = if (syncedTypeBadge != null) "$syncedTypeBadge • ${formatAssignedLevels(q)}" else formatAssignedLevels(q)
                 Text(
-                  text = "${formatAssignedLevels(q)} • Answer: ${q.correctAnswer}",
+                  text = "$syncedMetaPrefix • Answer: ${q.correctAnswer}",
                   style = MaterialTheme.typography.bodySmall,
                   color = SlateMuted,
                   maxLines = 1,
@@ -386,7 +403,7 @@ fun CustomQuestionsAdminSection(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun CustomQuestionEditorDialog(
   initialQuestion: CustomQuestion?,
@@ -395,9 +412,36 @@ fun CustomQuestionEditorDialog(
   onDismiss: () -> Unit,
   customLevels: List<CustomEducationLevel> = emptyList(),
   defaultCustomLevelId: String? = null,
+  existingQuestionTypes: List<String> = emptyList(),
 ) {
   val starterMode = if (defaultMode == ChallengeMode.OFF) ChallengeMode.PRE_K else defaultMode
+  val initialType =
+    remember(initialQuestion) {
+      initialQuestion?.questionType?.trim()?.takeIf { it.isNotEmpty() }
+        ?: initialQuestion?.prompt?.let { QuestionTypePreset.fromLabelOrPrompt(it)?.label }
+        ?: ""
+    }
+  val customSavedTypes =
+    remember(existingQuestionTypes, initialType) {
+      val presetLabels = QuestionTypePreset.entries.map { it.label.lowercase() }.toSet()
+      (existingQuestionTypes + listOfNotNull(initialType.takeIf { it.isNotBlank() }))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it.lowercase() !in presetLabels }
+        .distinctBy { it.lowercase() }
+    }
+
+  var questionTypeExpanded by remember { mutableStateOf(false) }
+  var selectedQuestionType by remember(initialQuestion) { mutableStateOf(initialType) }
+  var isAddingCustomType by remember(initialQuestion) { mutableStateOf(false) }
+  var customTypeInput by remember(initialQuestion) { mutableStateOf("") }
   var prompt by remember(initialQuestion) { mutableStateOf(initialQuestion?.prompt.orEmpty()) }
+  var promptManuallyEdited by remember(initialQuestion) {
+    mutableStateOf(
+      initialQuestion != null &&
+        initialQuestion.prompt.isNotBlank() &&
+        QuestionTypePreset.fromLabelOrPrompt(initialQuestion.prompt) == null
+    )
+  }
   var isSentence by remember(initialQuestion) { mutableStateOf(initialQuestion?.isSentence ?: false) }
   val initialClueText =
     remember(initialQuestion) {
@@ -431,6 +475,9 @@ fun CustomQuestionEditorDialog(
     mutableStateOf(TextFieldValue(initialWrong3, TextRange(initialWrong3.length)))
   }
   var activeAnswerTarget by remember { mutableIntStateOf(0) }
+  var selectedTopics by remember(initialQuestion) {
+    mutableStateOf(initialQuestion?.topics ?: emptySet())
+  }
   var selectedCustomLevels by remember(initialQuestion, defaultCustomLevelId) {
     mutableStateOf(
       initialQuestion?.customLevelIds
@@ -443,12 +490,23 @@ fun CustomQuestionEditorDialog(
         ?: if (!defaultCustomLevelId.isNullOrBlank()) emptySet() else setOf(starterMode)
     )
   }
+  var showLevelPickerDialog by remember { mutableStateOf(false) }
+  val customNamesById = remember(customLevels) { customLevels.associate { it.id to it.name } }
+  val assignedLevelLabels =
+    remember(selectedLevels, selectedTopics, selectedCustomLevels, customNamesById) {
+      selectedLevels.map { it.label } +
+        selectedTopics.map { it.label } +
+        selectedCustomLevels.map { id -> customNamesById[id] ?: id }
+    }
   var validationError by remember { mutableStateOf<String?>(null) }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
   val (clueFocus, correctFocus, wrong1Focus, wrong2Focus, wrong3Focus) =
     remember { FocusRequester.createRefs() }
 
+  val activePreset = remember(selectedQuestionType) {
+    QuestionTypePreset.fromLabelOrPrompt(selectedQuestionType)
+  }
   val parsedClueTokens =
     remember(clueText, isSentence) { CustomQuestion.parseClueTokens(clueText, isSentence) }
   val answerEmojiOptions =
@@ -485,7 +543,8 @@ fun CustomQuestionEditorDialog(
     Surface(
       modifier =
         Modifier.fillMaxWidth()
-          .padding(horizontal = 16.dp)
+          .padding(horizontal = 16.dp, vertical = 12.dp)
+          .imePadding()
           .widthIn(max = 500.dp)
           .testTag("custom_question_editor_dialog"),
       shape = RoundedCornerShape(24.dp),
@@ -515,62 +574,228 @@ fun CustomQuestionEditorDialog(
               .verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-          Text(
-            text = "Unlock Levels",
-            style = MaterialTheme.typography.labelLarge,
-            color = SlateInk,
-          )
-          FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+          Surface(
+            onClick = { showLevelPickerDialog = true },
+            shape = RoundedCornerShape(14.dp),
+            color = IndigoContainer.copy(alpha = 0.28f),
+            border = BorderStroke(1.dp, BorderSoft),
+            modifier = Modifier.fillMaxWidth().testTag("question_levels_picker_button"),
           ) {
-            listOf(ChallengeMode.PRE_K, ChallengeMode.KINDER, ChallengeMode.OLDER).forEach { mode ->
-              val selected = mode in selectedLevels
-              FilterChip(
-                selected = selected,
-                onClick = {
-                  val totalSelected = selectedLevels.size + selectedCustomLevels.size
-                  selectedLevels =
-                    if (selected && totalSelected > 1) selectedLevels - mode
-                    else selectedLevels + mode
+            Row(
+              modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+              Icon(
+                imageVector = Icons.Filled.Tune,
+                contentDescription = null,
+                tint = IndigoPrimary,
+                modifier = Modifier.size(20.dp),
+              )
+              Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                  text = "Assign Levels & Topics (${assignedLevelLabels.size})",
+                  style = MaterialTheme.typography.labelLarge,
+                  color = IndigoDeep,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                  text = assignedLevelLabels.joinToString(" • ").ifEmpty { "Pre-K" },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = SlateInk,
+                  maxLines = 2,
+                  overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.testTag("question_levels_summary"),
+                )
+              }
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = Color.White,
+                border = BorderStroke(1.dp, BorderSoft),
+              ) {
+                Row(
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                  Text(
+                    text = "Choose",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = IndigoPrimary,
+                    fontWeight = FontWeight.SemiBold,
+                  )
+                  Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Choose levels and topics",
+                    tint = IndigoPrimary,
+                    modifier = Modifier.size(16.dp),
+                  )
+                }
+              }
+            }
+          }
+
+          ExposedDropdownMenuBox(
+            expanded = questionTypeExpanded,
+            onExpandedChange = { questionTypeExpanded = !questionTypeExpanded },
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            OutlinedTextField(
+              value =
+                when {
+                  isAddingCustomType -> customTypeInput.ifBlank { "Custom question type…" }
+                  selectedQuestionType.isNotBlank() -> selectedQuestionType
+                  else -> "Choose preset or add custom type…"
                 },
-                leadingIcon =
-                  if (selected) {
-                    { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                  } else null,
-                label = { Text(mode.label, maxLines = 1) },
-                modifier = Modifier.testTag("question_level_chip_${mode.key}"),
+              onValueChange = {},
+              readOnly = true,
+              singleLine = true,
+              label = { Text("Question Type (for grouping & quick fill)") },
+              trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = questionTypeExpanded)
+              },
+              shape = RoundedCornerShape(14.dp),
+              modifier =
+                Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                  .fillMaxWidth()
+                  .testTag("question_type_dropdown"),
+            )
+
+            ExposedDropdownMenu(
+              expanded = questionTypeExpanded,
+              onDismissRequest = { questionTypeExpanded = false },
+              containerColor = Color.White,
+            ) {
+              QuestionTypePreset.entries.forEach { preset ->
+                val isSelected =
+                  !isAddingCustomType && selectedQuestionType.equals(preset.label, ignoreCase = true)
+                DropdownMenuItem(
+                  text = { Text(preset.label, color = if (isSelected) IndigoPrimary else SlateInk) },
+                  trailingIcon =
+                    if (isSelected) {
+                      { Icon(Icons.Filled.Check, contentDescription = null, tint = IndigoPrimary) }
+                    } else null,
+                  onClick = {
+                    selectedQuestionType = preset.label
+                    isAddingCustomType = false
+                    questionTypeExpanded = false
+                    if (!promptManuallyEdited || prompt.isBlank() || QuestionTypePreset.fromLabelOrPrompt(prompt) != null) {
+                      prompt = preset.defaultPrompt
+                      promptManuallyEdited = false
+                    }
+                    isSentence = preset.defaultIsSentence
+                    validationError = null
+                  },
+                  modifier = Modifier.testTag("question_type_option_${preset.key}"),
+                )
+              }
+
+              if (customSavedTypes.isNotEmpty()) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = BorderSoft)
+                customSavedTypes.forEachIndexed { idx, savedType ->
+                  val isSelected =
+                    !isAddingCustomType && selectedQuestionType.equals(savedType, ignoreCase = true)
+                  DropdownMenuItem(
+                    text = { Text(savedType, color = if (isSelected) IndigoPrimary else SlateInk) },
+                    trailingIcon =
+                      if (isSelected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, tint = IndigoPrimary) }
+                      } else null,
+                    onClick = {
+                      selectedQuestionType = savedType
+                      isAddingCustomType = false
+                      questionTypeExpanded = false
+                      if (!promptManuallyEdited || prompt.isBlank()) {
+                        prompt = savedType
+                        promptManuallyEdited = false
+                      }
+                      validationError = null
+                    },
+                    modifier = Modifier.testTag("question_type_saved_$idx"),
+                  )
+                }
+              }
+
+              HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = BorderSoft)
+              DropdownMenuItem(
+                text = {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                  ) {
+                    Icon(
+                      Icons.Filled.Add,
+                      contentDescription = null,
+                      tint = IndigoPrimary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                      text = "Add custom type…",
+                      color = IndigoPrimary,
+                      fontWeight = FontWeight.SemiBold,
+                    )
+                  }
+                },
+                onClick = {
+                  isAddingCustomType = true
+                  customTypeInput = ""
+                  questionTypeExpanded = false
+                },
+                modifier = Modifier.testTag("question_type_add_custom_option"),
               )
             }
           }
 
-          if (customLevels.isNotEmpty()) {
-            Text(
-              text = "Custom Education Levels",
-              style = MaterialTheme.typography.labelLarge,
-              color = SlateInk,
-            )
-            FlowRow(
+          if (isAddingCustomType) {
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              verticalAlignment = Alignment.CenterVertically,
               horizontalArrangement = Arrangement.spacedBy(8.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              customLevels.forEach { lvl ->
-                val selected = lvl.id in selectedCustomLevels
-                FilterChip(
-                  selected = selected,
-                  onClick = {
-                    val totalSelected = selectedLevels.size + selectedCustomLevels.size
-                    selectedCustomLevels =
-                      if (selected && totalSelected > 1) selectedCustomLevels - lvl.id
-                      else selectedCustomLevels + lvl.id
-                  },
-                  leadingIcon =
-                    if (selected) {
-                      { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
-                    } else null,
-                  label = { Text(lvl.name, maxLines = 1) },
-                  modifier = Modifier.testTag("question_custom_level_chip_${lvl.id}"),
-                )
+              OutlinedTextField(
+                value = customTypeInput,
+                onValueChange = {
+                  customTypeInput = safeTruncateForEmoji(it, 80)
+                  validationError = null
+                },
+                label = { Text("New Question Type") },
+                placeholder = { Text("e.g. Body parts") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions =
+                  KeyboardActions(
+                    onDone = {
+                      val cleanType = customTypeInput.trim()
+                      if (cleanType.isNotEmpty()) {
+                        selectedQuestionType = cleanType
+                        isAddingCustomType = false
+                        if (!promptManuallyEdited || prompt.isBlank()) {
+                          prompt = cleanType
+                          promptManuallyEdited = false
+                        }
+                      }
+                    },
+                  ),
+                modifier = Modifier.weight(1f).testTag("question_custom_type_input"),
+                shape = RoundedCornerShape(14.dp),
+              )
+              Button(
+                onClick = {
+                  val cleanType = customTypeInput.trim()
+                  if (cleanType.isNotEmpty()) {
+                    selectedQuestionType = cleanType
+                    isAddingCustomType = false
+                    if (!promptManuallyEdited || prompt.isBlank()) {
+                      prompt = cleanType
+                      promptManuallyEdited = false
+                    }
+                  }
+                },
+                modifier = Modifier.height(48.dp).testTag("question_custom_type_confirm"),
+                shape = RoundedCornerShape(12.dp),
+              ) {
+                Text("Use")
               }
             }
           }
@@ -578,11 +803,12 @@ fun CustomQuestionEditorDialog(
           OutlinedTextField(
             value = prompt,
             onValueChange = {
-              if (it.length <= 180) prompt = it
+              prompt = safeTruncateForEmoji(it, 180)
+              promptManuallyEdited = it.isNotBlank()
               validationError = null
             },
             label = { Text("Question Prompt *") },
-            placeholder = { Text("e.g. Find the missing letter!") },
+            placeholder = { Text(activePreset?.defaultPrompt ?: "e.g. Find the missing letter!") },
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
             keyboardActions = KeyboardActions(onNext = { clueFocus.requestFocus() }),
@@ -593,11 +819,17 @@ fun CustomQuestionEditorDialog(
           OutlinedTextField(
             value = clueField,
             onValueChange = { updated ->
-              if (updated.text.length <= 160) clueField = updated
+              val safeText = safeTruncateForEmoji(updated.text, 160)
+              clueField =
+                if (safeText.length == updated.text.length) updated
+                else TextFieldValue(safeText, TextRange(safeText.length))
             },
             label = { Text("Visual Clue / Pattern (optional)") },
             placeholder = {
-              Text(if (isSentence) "Sentence or clue text" else "e.g. ⭐, S, ?, A, R  or  🍎🍎, +, 🍎, =, ?")
+              Text(
+                if (isSentence) "Sentence or clue text"
+                else activePreset?.clueHint ?: "e.g. ⭐, S, ?, A, R  or  ❤️, 👁️, 👃"
+              )
             },
             supportingText = {
               Text(
@@ -846,6 +1078,68 @@ fun CustomQuestionEditorDialog(
             shape = RoundedCornerShape(14.dp),
           )
 
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFFF8FAFC),
+            border = BorderStroke(1.dp, BorderSoft),
+            modifier = Modifier.fillMaxWidth().testTag("question_emoji_helper_bar"),
+          ) {
+            Column(
+              modifier = Modifier.padding(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = "Emojis →",
+                  style = MaterialTheme.typography.labelMedium,
+                  color = SlateInk,
+                  modifier = Modifier.align(Alignment.CenterVertically),
+                )
+                listOf("Correct", "Wrong 1", "Wrong 2", "Wrong 3").forEachIndexed { idx, label ->
+                  val selected = activeAnswerTarget == idx
+                  Surface(
+                    onClick = { activeAnswerTarget = idx },
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (selected) IndigoPrimary else IndigoContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.testTag("question_answer_target_chip_$idx"),
+                  ) {
+                    Text(
+                      text = label,
+                      style = MaterialTheme.typography.labelSmall,
+                      color = if (selected) Color.White else IndigoDeep,
+                      maxLines = 1,
+                      softWrap = false,
+                      modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
+                  }
+                }
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                answerEmojiOptions.forEach { emoji ->
+                  Surface(
+                    onClick = { insertEmojiIntoAnswer(activeAnswerTarget, emoji) },
+                    shape = RoundedCornerShape(10.dp),
+                    color = IndigoContainer.copy(alpha = 0.7f),
+                    modifier = Modifier.testTag("question_answer_emoji_$emoji"),
+                  ) {
+                    Text(
+                      text = emoji,
+                      fontSize = 18.sp,
+                      modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                  }
+                }
+              }
+            }
+          }
+
           if (validationError != null) {
             Text(
               text = validationError!!,
@@ -853,70 +1147,6 @@ fun CustomQuestionEditorDialog(
               color = CoralError,
               modifier = Modifier.testTag("question_validation_error"),
             )
-          }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Surface(
-          shape = RoundedCornerShape(12.dp),
-          color = Color(0xFFF8FAFC),
-          border = BorderStroke(1.dp, BorderSoft),
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-          ) {
-            FlowRow(
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-              verticalArrangement = Arrangement.spacedBy(4.dp),
-              modifier = Modifier.fillMaxWidth(),
-            ) {
-              Text(
-                text = "Emojis →",
-                style = MaterialTheme.typography.labelMedium,
-                color = SlateInk,
-                modifier = Modifier.align(Alignment.CenterVertically),
-              )
-              listOf("Correct", "Wrong 1", "Wrong 2", "Wrong 3").forEachIndexed { idx, label ->
-                val selected = activeAnswerTarget == idx
-                Surface(
-                  onClick = { activeAnswerTarget = idx },
-                  shape = RoundedCornerShape(8.dp),
-                  color = if (selected) IndigoPrimary else IndigoContainer.copy(alpha = 0.5f),
-                  modifier = Modifier.testTag("question_answer_target_chip_$idx"),
-                ) {
-                  Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) Color.White else IndigoDeep,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                  )
-                }
-              }
-            }
-            Row(
-              modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-              answerEmojiOptions.forEach { emoji ->
-                Surface(
-                  onClick = { insertEmojiIntoAnswer(activeAnswerTarget, emoji) },
-                  shape = RoundedCornerShape(10.dp),
-                  color = IndigoContainer.copy(alpha = 0.7f),
-                  modifier = Modifier.testTag("question_answer_emoji_$emoji"),
-                ) {
-                  Text(
-                    text = emoji,
-                    fontSize = 18.sp,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                  )
-                }
-              }
-            }
           }
         }
 
@@ -943,6 +1173,9 @@ fun CustomQuestionEditorDialog(
             onClick = {
               val cleanPrompt = prompt.trim()
               val cleanCorrect = correctField.text.trim()
+              val resolvedType =
+                (if (isAddingCustomType) customTypeInput.trim() else selectedQuestionType.trim())
+                  .ifBlank { QuestionTypePreset.fromLabelOrPrompt(cleanPrompt)?.label.orEmpty() }
               val wrongList =
                 listOf(wrong1Field.text, wrong2Field.text, wrong3Field.text)
                   .map { it.trim() }
@@ -962,8 +1195,10 @@ fun CustomQuestionEditorDialog(
                       correctAnswer = cleanCorrect,
                       wrongAnswers = wrongList,
                       levels = selectedLevels,
+                      topics = selectedTopics,
                       customLevelIds = selectedCustomLevels,
                       isSentence = isSentence,
+                      questionType = resolvedType,
                       version = initialQuestion?.version ?: 1,
                     )
                   onSave(draft, initialQuestion)
@@ -983,6 +1218,211 @@ fun CustomQuestionEditorDialog(
               overflow = TextOverflow.Ellipsis,
             )
           }
+        }
+      }
+    }
+  }
+
+  if (showLevelPickerDialog) {
+    QuestionLevelPickerDialog(
+      selectedLevels = selectedLevels,
+      selectedTopics = selectedTopics,
+      selectedCustomLevels = selectedCustomLevels,
+      customLevels = customLevels,
+      onUpdateSelection = { levels, topics, customIds ->
+        selectedLevels = levels
+        selectedTopics = topics
+        selectedCustomLevels = customIds
+      },
+      onDismiss = { showLevelPickerDialog = false },
+    )
+  }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun QuestionLevelPickerDialog(
+  selectedLevels: Set<ChallengeMode>,
+  selectedTopics: Set<PracticeTopic>,
+  selectedCustomLevels: Set<String>,
+  customLevels: List<CustomEducationLevel>,
+  onUpdateSelection: (Set<ChallengeMode>, Set<PracticeTopic>, Set<String>) -> Unit,
+  onDismiss: () -> Unit,
+) {
+  var keepOneHint by remember { mutableStateOf(false) }
+  val totalSelected = selectedLevels.size + selectedTopics.size + selectedCustomLevels.size
+
+  Dialog(
+    onDismissRequest = onDismiss,
+    properties = DialogProperties(usePlatformDefaultWidth = false),
+  ) {
+    Surface(
+      modifier =
+        Modifier.fillMaxWidth()
+          .padding(horizontal = 16.dp, vertical = 12.dp)
+          .widthIn(max = 500.dp)
+          .testTag("question_level_picker_dialog"),
+      shape = RoundedCornerShape(24.dp),
+      color = Color.White,
+      border = BorderStroke(3.dp, BorderSoft),
+    ) {
+      Column(modifier = Modifier.padding(18.dp)) {
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+          Text(
+            text = "Assign Levels & Topics",
+            style = MaterialTheme.typography.headlineSmall,
+            color = IndigoDeep,
+          )
+          IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.Close, contentDescription = "Close")
+          }
+        }
+
+        Text(
+          text = "Select any mix of preset levels, built-in practice topics, or custom levels.",
+          style = MaterialTheme.typography.bodySmall,
+          color = SlateMuted,
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .weight(1f, fill = false)
+              .verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "Preset Levels",
+              style = MaterialTheme.typography.labelLarge,
+              color = SlateInk,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              listOf(ChallengeMode.PRE_K, ChallengeMode.KINDER, ChallengeMode.OLDER).forEach { mode ->
+                val selected = mode in selectedLevels
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    if (selected && totalSelected <= 1) {
+                      keepOneHint = true
+                    } else {
+                      keepOneHint = false
+                      val next = if (selected) selectedLevels - mode else selectedLevels + mode
+                      onUpdateSelection(next, selectedTopics, selectedCustomLevels)
+                    }
+                  },
+                  leadingIcon =
+                    if (selected) {
+                      { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                  label = { Text(mode.label, maxLines = 1) },
+                  modifier = Modifier.testTag("question_level_chip_${mode.key}"),
+                )
+              }
+            }
+          }
+
+          HorizontalDivider(color = BorderSoft)
+
+          Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+              text = "Built-in Practice Topics",
+              style = MaterialTheme.typography.labelLarge,
+              color = SlateInk,
+            )
+            FlowRow(
+              horizontalArrangement = Arrangement.spacedBy(8.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              PracticeTopic.entries.forEach { topic ->
+                val selected = topic in selectedTopics
+                FilterChip(
+                  selected = selected,
+                  onClick = {
+                    if (selected && totalSelected <= 1) {
+                      keepOneHint = true
+                    } else {
+                      keepOneHint = false
+                      val next = if (selected) selectedTopics - topic else selectedTopics + topic
+                      onUpdateSelection(selectedLevels, next, selectedCustomLevels)
+                    }
+                  },
+                  leadingIcon =
+                    if (selected) {
+                      { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null,
+                  label = { Text(topic.label, maxLines = 1) },
+                  modifier = Modifier.testTag("question_topic_chip_${topic.key}"),
+                )
+              }
+            }
+          }
+
+          if (customLevels.isNotEmpty()) {
+            HorizontalDivider(color = BorderSoft)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+              Text(
+                text = "Custom Education Levels",
+                style = MaterialTheme.typography.labelLarge,
+                color = SlateInk,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+              ) {
+                customLevels.forEach { lvl ->
+                  val selected = lvl.id in selectedCustomLevels
+                  FilterChip(
+                    selected = selected,
+                    onClick = {
+                      if (selected && totalSelected <= 1) {
+                        keepOneHint = true
+                      } else {
+                        keepOneHint = false
+                        val next =
+                          if (selected) selectedCustomLevels - lvl.id
+                          else selectedCustomLevels + lvl.id
+                        onUpdateSelection(selectedLevels, selectedTopics, next)
+                      }
+                    },
+                    leadingIcon =
+                      if (selected) {
+                        { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                      } else null,
+                    label = { Text(lvl.name, maxLines = 1) },
+                    modifier = Modifier.testTag("question_custom_level_chip_${lvl.id}"),
+                  )
+                }
+              }
+            }
+          }
+
+          if (keepOneHint) {
+            Text(
+              text = "Keep at least 1 level or topic selected.",
+              style = MaterialTheme.typography.bodySmall,
+              color = CoralError,
+            )
+          }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Button(
+          onClick = onDismiss,
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("question_level_picker_done"),
+          shape = RoundedCornerShape(14.dp),
+          colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
+        ) {
+          Text("Done ($totalSelected selected)", maxLines = 1, softWrap = false)
         }
       }
     }

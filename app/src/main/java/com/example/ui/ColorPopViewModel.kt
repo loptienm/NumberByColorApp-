@@ -11,6 +11,7 @@ import com.example.data.ColorPopDatabase
 import com.example.data.ColorPopRepository
 import com.example.data.ProfileImportConflictMode
 import com.example.data.ProfileProgressState
+import com.example.data.ProfileSummaryCounts
 import com.example.engine.ChallengeGenerator
 import com.example.engine.ChallengeQuestion
 import com.example.engine.GifFrameDecoder
@@ -33,6 +34,7 @@ import com.example.model.KID_AVATARS
 import com.example.model.KidProfile
 import com.example.model.PictureTemplate
 import com.example.model.PlacedSticker
+import com.example.model.PracticeTopic
 import com.example.model.StickerPage
 import com.example.model.StickerPagePaper
 import com.example.model.clampStickerScale
@@ -126,6 +128,9 @@ data class SyncSettingsUiState(
   val syncedCount: Int = 0,
   val syncedQuestionsCount: Int = 0,
   val syncedLevelsCount: Int = 0,
+  val pendingPagesCount: Int = 0,
+  val pendingQuestionsCount: Int = 0,
+  val pendingLevelsCount: Int = 0,
   val hasAdminPin: Boolean = false,
   val isAdminUnlocked: Boolean = false,
   val hasPublishToken: Boolean = false,
@@ -138,7 +143,11 @@ data class SyncSettingsUiState(
   val publishingLevelId: String? = null,
   val publishProgressText: String = "",
   val lastPublishStatus: String = "",
-)
+  val lastPublishIsError: Boolean = false,
+) {
+  val totalPendingPushCount: Int
+    get() = pendingPagesCount + pendingQuestionsCount + pendingLevelsCount
+}
 
 private fun templatesHaveSameArtwork(a: PictureTemplate, b: PictureTemplate): Boolean {
   return a.title.trim() == b.title.trim() &&
@@ -205,8 +214,10 @@ private fun questionsHaveSameContent(a: CustomQuestion, b: CustomQuestion): Bool
     a.correctAnswer.trim() == b.correctAnswer.trim() &&
     a.wrongAnswers == b.wrongAnswers &&
     a.levels == b.levels &&
+    a.topics == b.topics &&
     a.customLevelIds == b.customLevelIds &&
-    a.isSentence == b.isSentence
+    a.isSentence == b.isSentence &&
+    a.effectiveQuestionType() == b.effectiveQuestionType()
 }
 
 fun mergeQuestions(
@@ -506,6 +517,23 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         _syncSettingsState.update { it.copy(syncedLevelsCount = list.size) }
       }
     }
+    viewModelScope.launch {
+      allTemplates.collect { list ->
+        _syncSettingsState.update {
+          it.copy(pendingPagesCount = list.count { tpl -> tpl.isCustom && tpl.totalPaintableCells() > 0 })
+        }
+      }
+    }
+    viewModelScope.launch {
+      allQuestions.collect { list ->
+        _syncSettingsState.update { it.copy(pendingQuestionsCount = list.count { q -> q.isCustom }) }
+      }
+    }
+    viewModelScope.launch {
+      allLevels.collect { list ->
+        _syncSettingsState.update { it.copy(pendingLevelsCount = list.count { lvl -> lvl.isCustom }) }
+      }
+    }
     maybeAutoSyncOnWifi()
   }
 
@@ -605,32 +633,70 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     mode: ChallengeMode,
     customLevelId: String? = null,
   ) {
+    saveProfileMixDraftAndAddNew(
+      name = name,
+      avatar = avatar,
+      isOff = mode == ChallengeMode.OFF,
+      selectedModes = if (mode == ChallengeMode.OFF || !customLevelId.isNullOrBlank()) emptySet() else setOf(mode),
+      selectedTopics = emptySet(),
+      customLevelIds = customLevelId?.trim()?.takeIf { it.isNotEmpty() }?.let { setOf(it) } ?: emptySet(),
+    )
+  }
+
+  fun saveProfileMixDraftAndAddNew(
+    name: String,
+    avatar: String,
+    isOff: Boolean,
+    selectedModes: Set<ChallengeMode>,
+    selectedTopics: Set<PracticeTopic>,
+    customLevelIds: Set<String>,
+  ) {
     val current = activeProfile.value
     viewModelScope.launch {
       if (current != null) {
-        val updated = resolveUpdatedProfile(current, name, avatar, mode, customLevelId)
+        val updated =
+          resolveUpdatedProfileMix(
+            current = current,
+            name = name,
+            avatar = avatar,
+            isOff = isOff,
+            selectedModes = selectedModes,
+            selectedTopics = selectedTopics,
+            customLevelIds = customLevelIds,
+          )
         repository.upsertProfile(updated)
       }
       createAndOpenNewProfile(wasAlreadyInSettings = true)
     }
   }
 
-  private fun resolveUpdatedProfile(
+  private fun resolveUpdatedProfileMix(
     current: KidProfile,
     name: String,
     avatar: String,
-    mode: ChallengeMode,
-    customLevelId: String?,
+    isOff: Boolean,
+    selectedModes: Set<ChallengeMode>,
+    selectedTopics: Set<PracticeTopic>,
+    customLevelIds: Set<String>,
   ): KidProfile {
-    val resolvedCustomId =
-      if (mode == ChallengeMode.OFF) null else customLevelId?.trim()?.ifBlank { null }
-    val resolvedMode =
-      if (resolvedCustomId != null && mode == ChallengeMode.OFF) ChallengeMode.PRE_K else mode
+    val cleanModes = if (isOff) emptySet() else selectedModes.filter { it != ChallengeMode.OFF }.toSet()
+    val cleanTopics = if (isOff) emptySet() else selectedTopics
+    val cleanCustomIds = if (isOff) emptySet() else customLevelIds.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    val effectiveOff = isOff || (cleanModes.isEmpty() && cleanTopics.isEmpty() && cleanCustomIds.isEmpty())
+    val primaryMode =
+      when {
+        effectiveOff -> ChallengeMode.OFF
+        cleanModes.isNotEmpty() -> cleanModes.first()
+        else -> ChallengeMode.PRE_K
+      }
     return current.copy(
       name = name.trim().ifEmpty { current.name },
       avatar = avatar,
-      challengeMode = resolvedMode,
-      customLevelId = resolvedCustomId,
+      challengeMode = primaryMode,
+      customLevelId = if (effectiveOff) null else cleanCustomIds.firstOrNull(),
+      selectedModes = if (effectiveOff) emptySet() else cleanModes,
+      selectedTopics = if (effectiveOff) emptySet() else cleanTopics,
+      customLevelIds = if (effectiveOff) emptySet() else cleanCustomIds,
     )
   }
 
@@ -640,24 +706,123 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     mode: ChallengeMode,
     customLevelId: String? = null,
   ) {
+    saveSettingsMix(
+      name = name,
+      avatar = avatar,
+      isOff = mode == ChallengeMode.OFF,
+      selectedModes = if (mode == ChallengeMode.OFF || !customLevelId.isNullOrBlank()) emptySet() else setOf(mode),
+      selectedTopics = emptySet(),
+      customLevelIds = customLevelId?.trim()?.takeIf { it.isNotEmpty() }?.let { setOf(it) } ?: emptySet(),
+    )
+  }
+
+  suspend fun getProfileSummaryCounts(profileId: String): ProfileSummaryCounts {
+    return repository.getProfileSummary(profileId)
+  }
+
+  fun addNewProfileInAdmin(onCreated: (String) -> Unit = {}) {
+    viewModelScope.launch {
+      saveCurrentProgressNow()
+      val nextIndex = profiles.value.size + 1
+      val existingIds = profiles.value.mapTo(mutableSetOf()) { it.id }
+      var newId = ProfileExportEngine.generateProfileId()
+      while (newId in existingIds) {
+        newId = ProfileExportEngine.generateProfileId()
+      }
+      val newProfile =
+        KidProfile(
+          id = newId,
+          name = "Kid $nextIndex",
+          avatar = KID_AVATARS[(nextIndex - 1) % KID_AVATARS.size],
+          challengeMode = ChallengeMode.PRE_K,
+          soundEnabled = true,
+        )
+      repository.upsertProfile(newProfile)
+      repository.ensureStickerPages(newProfile.id)
+      onCreated(newProfile.id)
+      showToast("Added ${newProfile.name}")
+    }
+  }
+
+  fun saveSettingsMix(
+    name: String,
+    avatar: String,
+    isOff: Boolean,
+    selectedModes: Set<ChallengeMode>,
+    selectedTopics: Set<PracticeTopic>,
+    customLevelIds: Set<String>,
+  ) {
     val current = activeProfile.value ?: return
-    val updated = resolveUpdatedProfile(current, name, avatar, mode, customLevelId)
+    saveProfileMixById(
+      profileId = current.id,
+      name = name,
+      avatar = avatar,
+      isOff = isOff,
+      selectedModes = selectedModes,
+      selectedTopics = selectedTopics,
+      customLevelIds = customLevelIds,
+      closeAfterSave = true,
+    )
+  }
+
+  fun saveProfileMixById(
+    profileId: String,
+    name: String,
+    avatar: String,
+    isOff: Boolean,
+    selectedModes: Set<ChallengeMode>,
+    selectedTopics: Set<PracticeTopic>,
+    customLevelIds: Set<String>,
+    closeAfterSave: Boolean = true,
+  ) {
+    val current = profiles.value.firstOrNull { it.id == profileId } ?: return
+    val updated =
+      resolveUpdatedProfileMix(
+        current = current,
+        name = name,
+        avatar = avatar,
+        isOff = isOff,
+        selectedModes = selectedModes,
+        selectedTopics = selectedTopics,
+        customLevelIds = customLevelIds,
+      )
     viewModelScope.launch {
       repository.upsertProfile(updated)
-      closeSettings()
+      if (closeAfterSave) {
+        closeSettings()
+      } else {
+        showToast("Saved ${updated.name}")
+      }
     }
   }
 
   private suspend fun buildProfileExportBundleWithDraft(
+    profileId: String? = null,
     draftName: String?,
     draftAvatar: String?,
-    draftMode: ChallengeMode?,
-    draftCustomLevelId: String?,
+    draftIsOff: Boolean?,
+    draftModes: Set<ChallengeMode>?,
+    draftTopics: Set<PracticeTopic>?,
+    draftCustomLevelIds: Set<String>?,
   ): ProfileExportBundle? {
-    val current = activeProfile.value ?: return null
-    saveCurrentProgressNow()
-    if (draftName != null && draftAvatar != null && draftMode != null) {
-      val updated = resolveUpdatedProfile(current, draftName, draftAvatar, draftMode, draftCustomLevelId)
+    val target =
+      if (profileId != null) profiles.value.firstOrNull { it.id == profileId }
+      else activeProfile.value
+    val current = target ?: return null
+    if (current.id == _activeProfileId.value) {
+      saveCurrentProgressNow()
+    }
+    if (draftName != null && draftAvatar != null && draftIsOff != null) {
+      val updated =
+        resolveUpdatedProfileMix(
+          current = current,
+          name = draftName,
+          avatar = draftAvatar,
+          isOff = draftIsOff,
+          selectedModes = draftModes ?: current.effectiveModes,
+          selectedTopics = draftTopics ?: current.effectiveTopics,
+          customLevelIds = draftCustomLevelIds ?: current.effectiveCustomLevelIds,
+        )
       repository.upsertProfile(updated)
     }
     return repository.exportProfileBundle(current.id)
@@ -667,14 +832,25 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     destinationUri: Uri,
     draftName: String? = null,
     draftAvatar: String? = null,
-    draftMode: ChallengeMode? = null,
-    draftCustomLevelId: String? = null,
+    draftIsOff: Boolean? = null,
+    draftModes: Set<ChallengeMode>? = null,
+    draftTopics: Set<PracticeTopic>? = null,
+    draftCustomLevelIds: Set<String>? = null,
+    profileId: String? = null,
   ) {
     viewModelScope.launch {
       val bundle =
-        buildProfileExportBundleWithDraft(draftName, draftAvatar, draftMode, draftCustomLevelId)
+        buildProfileExportBundleWithDraft(
+          profileId = profileId,
+          draftName = draftName,
+          draftAvatar = draftAvatar,
+          draftIsOff = draftIsOff,
+          draftModes = draftModes,
+          draftTopics = draftTopics,
+          draftCustomLevelIds = draftCustomLevelIds,
+        )
       if (bundle == null) {
-        showToast("Couldn't export active profile")
+        showToast("Couldn't export profile")
         return@launch
       }
       val ok = ProfileExportEngine.writeProfileToUri(getApplication(), destinationUri, bundle)
@@ -688,14 +864,25 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     context: Context,
     draftName: String? = null,
     draftAvatar: String? = null,
-    draftMode: ChallengeMode? = null,
-    draftCustomLevelId: String? = null,
+    draftIsOff: Boolean? = null,
+    draftModes: Set<ChallengeMode>? = null,
+    draftTopics: Set<PracticeTopic>? = null,
+    draftCustomLevelIds: Set<String>? = null,
+    profileId: String? = null,
   ) {
     viewModelScope.launch {
       val bundle =
-        buildProfileExportBundleWithDraft(draftName, draftAvatar, draftMode, draftCustomLevelId)
+        buildProfileExportBundleWithDraft(
+          profileId = profileId,
+          draftName = draftName,
+          draftAvatar = draftAvatar,
+          draftIsOff = draftIsOff,
+          draftModes = draftModes,
+          draftTopics = draftTopics,
+          draftCustomLevelIds = draftCustomLevelIds,
+        )
       if (bundle == null) {
-        showToast("Couldn't export active profile")
+        showToast("Couldn't export profile")
         return@launch
       }
       val ok =
@@ -918,17 +1105,20 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         hasPublishToken = false,
         maskedPublishToken = "",
         lastPublishStatus = "PIN reset and saved token cleared",
+        lastPublishIsError = false,
       )
     }
     showToast("Admin PIN reset & saved token cleared")
   }
 
-  fun saveGitHubPublishConfig(tokenInput: String?, publishFolder: String) {
+  fun saveGitHubPublishConfig(tokenInput: String?, publishFolder: String? = null) {
     val cleanToken = tokenInput?.trim().orEmpty()
     if (cleanToken.isNotBlank()) {
       repository.setGitHubPublishToken(cleanToken)
     }
-    repository.setPublishFolder(publishFolder)
+    if (!publishFolder.isNullOrBlank()) {
+      repository.setPublishFolder(publishFolder)
+    }
     _syncSettingsState.update {
       it.copy(
         hasPublishToken = repository.getGitHubPublishToken().isNotBlank(),
@@ -936,10 +1126,9 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         publishFolder = repository.getPublishFolder(),
       )
     }
-    showToast(
-      if (cleanToken.isNotBlank()) "GitHub publishing token saved on this device"
-      else "Publish folder saved"
-    )
+    if (cleanToken.isNotBlank()) {
+      showToast("Developer token saved on this device")
+    }
   }
 
   fun clearGitHubPublishToken() {
@@ -948,10 +1137,11 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
       it.copy(
         hasPublishToken = false,
         maskedPublishToken = "",
-        lastPublishStatus = "GitHub token removed from this device",
+        lastPublishStatus = "Developer token removed from this device",
+        lastPublishIsError = false,
       )
     }
-    showToast("GitHub token removed")
+    showToast("Developer token removed")
   }
 
   fun publishTemplateToGitHub(
@@ -980,8 +1170,8 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       onComplete(false, msg)
       return
@@ -989,7 +1179,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       onComplete(false, msg)
       return
@@ -1005,7 +1195,11 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
 
     viewModelScope.launch {
       _syncSettingsState.update {
-        it.copy(isPublishing = true, publishingTemplateId = localTemplateId)
+        it.copy(
+          isPublishing = true,
+          publishingTemplateId = localTemplateId,
+          lastPublishIsError = false,
+        )
       }
       val result =
         try {
@@ -1046,6 +1240,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishing = false,
           publishingTemplateId = null,
           lastPublishStatus = result.message,
+          lastPublishIsError = !result.success,
         )
       }
       showToast(result.message)
@@ -1074,15 +1269,15 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
@@ -1094,6 +1289,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishingAll = true,
           publishingTemplateId = null,
           publishProgressText = "0/${validList.size}",
+          lastPublishIsError = false,
         )
       }
       var succeeded = 0
@@ -1177,6 +1373,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           publishingTemplateId = null,
           publishProgressText = "",
           lastPublishStatus = summaryMsg,
+          lastPublishIsError = failed > 0,
         )
       }
       showToast(summaryMsg)
@@ -1224,6 +1421,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         wrongAnswers = cleanWrong,
         levels = effectiveLevels,
         customLevelIds = filteredCustomIds,
+        questionType = question.effectiveQuestionType(),
         version = nextVersion,
         isCustom = true,
         isSyncedOfficial = false,
@@ -1259,15 +1457,15 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
@@ -1282,7 +1480,11 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
 
     viewModelScope.launch {
       _syncSettingsState.update {
-        it.copy(isPublishing = true, publishingQuestionId = localQuestionId)
+        it.copy(
+          isPublishing = true,
+          publishingQuestionId = localQuestionId,
+          lastPublishIsError = false,
+        )
       }
       val result =
         try {
@@ -1311,6 +1513,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishing = false,
           publishingQuestionId = null,
           lastPublishStatus = result.message,
+          lastPublishIsError = !result.success,
         )
       }
       showToast(result.message)
@@ -1335,15 +1538,15 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
@@ -1355,6 +1558,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishingAll = true,
           publishingQuestionId = null,
           publishProgressText = "0/${questionsToPublish.size}",
+          lastPublishIsError = false,
         )
       }
       var succeeded = 0
@@ -1423,6 +1627,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           publishingQuestionId = null,
           publishProgressText = "",
           lastPublishStatus = summaryMsg,
+          lastPublishIsError = failed > 0,
         )
       }
       showToast(summaryMsg)
@@ -1470,9 +1675,27 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
       val hasSynced = repository.getSyncedLevelsOnce().any { it.id == levelId }
       repository.deleteCustomLevel(levelId)
       if (!hasSynced) {
-        val current = activeProfile.value
-        if (current != null && current.customLevelId == levelId) {
-          repository.upsertProfile(current.copy(customLevelId = null))
+        profiles.value.forEach { prof ->
+          if (levelId in prof.effectiveCustomLevelIds || prof.customLevelId == levelId) {
+            val remainingCustomIds = prof.effectiveCustomLevelIds - levelId
+            val stillHasSource =
+              prof.effectiveModes.isNotEmpty() ||
+                prof.effectiveTopics.isNotEmpty() ||
+                remainingCustomIds.isNotEmpty()
+            val fallbackModes =
+              if (stillHasSource || prof.isChallengeOff) prof.effectiveModes
+              else setOf(ChallengeMode.PRE_K)
+            repository.upsertProfile(
+              prof.copy(
+                challengeMode =
+                  if (prof.isChallengeOff) ChallengeMode.OFF
+                  else fallbackModes.firstOrNull() ?: ChallengeMode.PRE_K,
+                customLevelId = remainingCustomIds.firstOrNull(),
+                selectedModes = fallbackModes,
+                customLevelIds = remainingCustomIds,
+              )
+            )
+          }
         }
       }
       showToast(if (hasSynced) "Reverted to synced level" else "Education level deleted")
@@ -1496,15 +1719,15 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
@@ -1519,7 +1742,11 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
 
     viewModelScope.launch {
       _syncSettingsState.update {
-        it.copy(isPublishing = true, publishingLevelId = localLevelId)
+        it.copy(
+          isPublishing = true,
+          publishingLevelId = localLevelId,
+          lastPublishIsError = false,
+        )
       }
       val result =
         try {
@@ -1548,6 +1775,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishing = false,
           publishingLevelId = null,
           lastPublishStatus = result.message,
+          lastPublishIsError = !result.success,
         )
       }
       showToast(result.message)
@@ -1572,15 +1800,15 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val folder = (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/')
     val token = repository.getGitHubPublishToken()
     if (token.isBlank()) {
-      val msg = "Add your GitHub token (PAT) in Parent Settings → Admin first"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
     val app = getApplication<Application>()
     if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
       val msg = "Connect to Wi-Fi or internet to publish"
-      _syncSettingsState.update { it.copy(lastPublishStatus = msg) }
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
       showToast(msg)
       return
     }
@@ -1592,6 +1820,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           isPublishingAll = true,
           publishingLevelId = null,
           publishProgressText = "0/${levelsToPublish.size}",
+          lastPublishIsError = false,
         )
       }
       var succeeded = 0
@@ -1660,6 +1889,240 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
           publishingLevelId = null,
           publishProgressText = "",
           lastPublishStatus = summaryMsg,
+          lastPublishIsError = failed > 0,
+        )
+      }
+      showToast(summaryMsg)
+    }
+  }
+
+  fun pushAllLocalChangesToGitHub(
+    sourceUrlOverride: String? = null,
+    folderOverride: String? = null,
+  ) {
+    if (!_syncSettingsState.value.isAdminUnlocked) {
+      showToast("Unlock Parent Admin with your PIN first")
+      return
+    }
+    if (_syncSettingsState.value.isPublishing || _syncSettingsState.value.isSyncing) return
+
+    val levelsToPush = allLevels.value.filter { it.isCustom }
+    val questionsToPush = allQuestions.value.filter { it.isCustom }
+    val pagesToPush = allTemplates.value.filter { it.isCustom && it.totalPaintableCells() > 0 }
+    val totalCount = levelsToPush.size + questionsToPush.size + pagesToPush.size
+    if (totalCount == 0) {
+      showToast("Everything is already up to date")
+      return
+    }
+
+    val sourceUrl = (sourceUrlOverride ?: _syncSettingsState.value.sourceUrl).trim()
+    val folder =
+      (folderOverride ?: _syncSettingsState.value.publishFolder).trim().trim('/').ifBlank { "pages" }
+    val token = repository.getGitHubPublishToken()
+    if (token.isBlank()) {
+      val msg = "Add your Developer Token (PAT) in Admin → Server first"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
+      showToast(msg)
+      return
+    }
+    val app = getApplication<Application>()
+    if (!RemoteCatalogSyncEngine.hasInternetConnection(app)) {
+      val msg = "Connect to Wi-Fi or internet to push"
+      _syncSettingsState.update { it.copy(lastPublishStatus = msg, lastPublishIsError = true) }
+      showToast(msg)
+      return
+    }
+
+    viewModelScope.launch {
+      _syncSettingsState.update {
+        it.copy(
+          isPublishing = true,
+          isPublishingAll = true,
+          publishingLevelId = null,
+          publishingQuestionId = null,
+          publishingTemplateId = null,
+          publishProgressText = "0/$totalCount",
+          lastPublishIsError = false,
+        )
+      }
+
+      var step = 0
+      var succeeded = 0
+      var failed = 0
+      var lastError = ""
+      var abortRemaining = false
+
+      fun isFatalError(msg: String): Boolean =
+        msg.contains("rejected token", ignoreCase = true) ||
+          msg.contains("Offline", ignoreCase = true) ||
+          msg.contains("Network error", ignoreCase = true) ||
+          msg.contains("not found or token lacks access", ignoreCase = true)
+
+      for (lvl in levelsToPush) {
+        if (abortRemaining) break
+        step++
+        _syncSettingsState.update {
+          it.copy(
+            publishingLevelId = lvl.id,
+            publishingQuestionId = null,
+            publishingTemplateId = null,
+            publishProgressText = "$step/$totalCount",
+          )
+        }
+        val publishId =
+          if (lvl.id.startsWith("lvl_")) {
+            LevelExportEngine.sanitizeLevelId(lvl.name).ifBlank { lvl.id }
+          } else {
+            lvl.id
+          }
+        val lvlToPublish = if (publishId != lvl.id) lvl.copy(id = publishId) else lvl
+        val result =
+          try {
+            RemoteCatalogSyncEngine.publishLevelToGitHub(
+              sourceUrl = sourceUrl,
+              token = token,
+              level = lvlToPublish,
+              targetFolder = folder,
+            )
+          } catch (t: Throwable) {
+            PublishLevelResult(
+              success = false,
+              message = "Couldn't publish level: ${t.message?.take(100) ?: "error"}",
+            )
+          }
+        if (result.success && result.syncedEntity != null) {
+          repository.promotePublishedLevel(entity = result.syncedEntity, localLevelId = lvl.id)
+          succeeded++
+        } else {
+          failed++
+          lastError = result.message
+          if (isFatalError(result.message)) {
+            abortRemaining = true
+          }
+        }
+      }
+
+      for (q in questionsToPush) {
+        if (abortRemaining) break
+        step++
+        _syncSettingsState.update {
+          it.copy(
+            publishingLevelId = null,
+            publishingQuestionId = q.id,
+            publishingTemplateId = null,
+            publishProgressText = "$step/$totalCount",
+          )
+        }
+        val publishId =
+          if (q.id.startsWith("q_")) {
+            QuestionExportEngine.sanitizeQuestionId(q.prompt).ifBlank { q.id }
+          } else {
+            q.id
+          }
+        val qToPublish = if (publishId != q.id) q.copy(id = publishId) else q
+        val result =
+          try {
+            RemoteCatalogSyncEngine.publishQuestionToGitHub(
+              sourceUrl = sourceUrl,
+              token = token,
+              question = qToPublish,
+              targetFolder = folder,
+            )
+          } catch (t: Throwable) {
+            com.example.engine.PublishQuestionResult(
+              success = false,
+              message = "Couldn't publish question: ${t.message?.take(100) ?: "error"}",
+            )
+          }
+        if (result.success && result.syncedEntity != null) {
+          repository.promotePublishedQuestion(entity = result.syncedEntity, localQuestionId = q.id)
+          succeeded++
+        } else {
+          failed++
+          lastError = result.message
+          if (isFatalError(result.message)) {
+            abortRemaining = true
+          }
+        }
+      }
+
+      for (tpl in pagesToPush) {
+        if (abortRemaining) break
+        step++
+        _syncSettingsState.update {
+          it.copy(
+            publishingLevelId = null,
+            publishingQuestionId = null,
+            publishingTemplateId = tpl.id,
+            publishProgressText = "$step/$totalCount",
+          )
+        }
+        val publishId =
+          if (tpl.id.startsWith("custom_")) {
+            PageExportEngine.sanitizePageId(tpl.title).ifBlank { tpl.id }
+          } else {
+            tpl.id
+          }
+        val tplToPublish = if (publishId != tpl.id) tpl.copy(id = publishId) else tpl
+        val result =
+          try {
+            RemoteCatalogSyncEngine.publishPageToGitHub(
+              sourceUrl = sourceUrl,
+              token = token,
+              template = tplToPublish,
+              targetFolder = folder,
+            )
+          } catch (t: Throwable) {
+            com.example.engine.PublishPageResult(
+              success = false,
+              message = "Couldn't publish \"${tpl.title}\": ${t.message?.take(100) ?: "error"}",
+            )
+          }
+        if (result.success && result.syncedEntity != null) {
+          repository.promotePublishedTemplate(entity = result.syncedEntity, localTemplateId = tpl.id)
+          val pubTpl = result.publishedTemplate
+          if (
+            pubTpl != null &&
+              _currentScreen.value == AppScreen.BlockEditor &&
+              blockEditorState.value.editingExistingId == tpl.id
+          ) {
+            blockEditorController.loadTemplate(
+              template = pubTpl,
+              originScreen = blockEditorState.value.originScreen,
+              editingExistingId = pubTpl.id,
+            )
+          }
+          succeeded++
+        } else {
+          failed++
+          lastError = result.message
+          if (isFatalError(result.message)) {
+            abortRemaining = true
+          }
+        }
+      }
+
+      if (abortRemaining) {
+        failed = (totalCount - succeeded).coerceAtLeast(failed)
+      }
+
+      val summaryMsg =
+        when {
+          failed == 0 -> "Pushed all $succeeded item(s) to GitHub!"
+          succeeded > 0 -> "Pushed $succeeded of $totalCount item(s), $failed failed: $lastError"
+          else -> lastError.ifBlank { "Couldn't push items to GitHub" }
+        }
+
+      _syncSettingsState.update {
+        it.copy(
+          isPublishing = false,
+          isPublishingAll = false,
+          publishingLevelId = null,
+          publishingQuestionId = null,
+          publishingTemplateId = null,
+          publishProgressText = "",
+          lastPublishStatus = summaryMsg,
+          lastPublishIsError = failed > 0,
         )
       }
       showToast(summaryMsg)
@@ -1667,25 +2130,45 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun deleteCurrentProfile() {
-    val list = profiles.value
     val current = activeProfile.value ?: return
+    deleteProfileById(current.id, navigateHomeOnComplete = true)
+  }
+
+  fun deleteProfileById(profileId: String, navigateHomeOnComplete: Boolean = false) {
+    val list = profiles.value
+    val target = list.firstOrNull { it.id == profileId } ?: return
     if (list.size <= 1) return
-    val fallback = list.first { it.id != current.id }
+    val fallback = list.first { it.id != target.id }
+    val removingActive = target.id == _activeProfileId.value
     viewModelScope.launch {
-      repository.deleteProfile(current.id)
-      _activeProfileId.value = fallback.id
-      repository.setActiveProfileId(fallback.id)
-      sounds.enabled = fallback.soundEnabled
-      settingsOriginScreen = AppScreen.Home
-      _currentScreen.value = AppScreen.Home
+      repository.deleteProfile(target.id)
+      if (removingActive) {
+        _pendingStickers.value = emptyMap()
+        _activeStickerPageId.value = null
+        _activeProfileId.value = fallback.id
+        repository.setActiveProfileId(fallback.id)
+        sounds.enabled = fallback.soundEnabled
+      }
+      showToast("Removed ${target.name}")
+      if (navigateHomeOnComplete) {
+        settingsOriginScreen = AppScreen.Home
+        _currentScreen.value = AppScreen.Home
+      }
     }
   }
 
   fun toggleSound() {
     val current = activeProfile.value ?: return
-    val next = !current.soundEnabled
-    sounds.enabled = next
-    viewModelScope.launch { repository.upsertProfile(current.copy(soundEnabled = next)) }
+    toggleSoundById(current.id)
+  }
+
+  fun toggleSoundById(profileId: String) {
+    val target = profiles.value.firstOrNull { it.id == profileId } ?: return
+    val next = !target.soundEnabled
+    if (target.id == _activeProfileId.value) {
+      sounds.enabled = next
+    }
+    viewModelScope.launch { repository.upsertProfile(target.copy(soundEnabled = next)) }
   }
 
   fun openPicture(template: PictureTemplate) {
@@ -1765,16 +2248,16 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
   }
 
   fun selectBrush(brush: BrushType) {
-    val mode = activeProfile.value?.challengeMode ?: ChallengeMode.PRE_K
+    val isOff = activeProfile.value?.isChallengeOff == true
     val ps = _playState.value
     val bucketSpent =
-      mode != ChallengeMode.OFF &&
+      !isOff &&
         BrushType.BUCKET in ps.unlockedBrushes &&
         ps.bucketColorsUsed.size >= BUCKET_COLOR_LIMIT
 
     when {
       brush == BrushType.BUCKET && bucketSpent -> launchChallenge(BrushType.BUCKET, isRefill = true)
-      mode == ChallengeMode.OFF || brush in ps.unlockedBrushes -> {
+      isOff || brush in ps.unlockedBrushes -> {
         _playState.update { it.copy(activeBrush = brush) }
       }
       else -> launchChallenge(brush, isRefill = false)
@@ -1788,26 +2271,37 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
   ) {
     challengeTransitionJob?.cancel()
     val profile = activeProfile.value
-    val mode = profile?.challengeMode ?: ChallengeMode.PRE_K
-    val customLevel =
-      profile?.customLevelId?.let { id -> allLevels.value.firstOrNull { it.id == id } }
+    val activeModes =
+      profile?.effectiveModes?.ifEmpty {
+        if (profile.effectiveTopics.isEmpty() && profile.effectiveCustomLevelIds.isEmpty()) {
+          setOf(ChallengeMode.PRE_K)
+        } else {
+          emptySet()
+        }
+      } ?: setOf(ChallengeMode.PRE_K)
+    val activeTopics = profile?.effectiveTopics ?: emptySet()
+    val activeCustomLevels =
+      profile?.effectiveCustomLevelIds?.let { ids -> allLevels.value.filter { it.id in ids } }
+        ?: emptyList()
     val ps = _playState.value
     val total = if (isRefill) BUCKET_REFILL_COST else brush.cost
     val done = if (isRefill) ps.refillProgress else (ps.brushProgress[brush] ?: 0)
     var nextQuestion =
       ChallengeGenerator.nextQuestion(
-        mode = mode,
+        modes = activeModes,
+        topics = activeTopics,
         customQuestions = allQuestions.value,
-        customLevel = customLevel,
+        customLevels = activeCustomLevels,
       )
     if (avoidPrompt != null) {
       repeat(4) {
         if ((nextQuestion.title to nextQuestion.items) == avoidPrompt) {
           nextQuestion =
             ChallengeGenerator.nextQuestion(
-              mode = mode,
+              modes = activeModes,
+              topics = activeTopics,
               customQuestions = allQuestions.value,
-              customLevel = customLevel,
+              customLevels = activeCustomLevels,
             )
         }
       }
@@ -1910,7 +2404,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     if (ps.isCompleted) return
     val tpl = ps.template
     val color = ps.activeColorNumber
-    val mode = activeProfile.value?.challengeMode ?: ChallengeMode.PRE_K
+    val isChallengeOff = activeProfile.value?.isChallengeOff == true
     val grid = ps.paintedGrid.copyOf()
     var paintedAny = false
     var bucketBlocked = false
@@ -1922,7 +2416,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
         val idx = r * tpl.gridWidth + c
         if (tpl.cellNumber(r, c) == color && grid[idx] != color) {
           val allowed =
-            mode == ChallengeMode.OFF ||
+            isChallengeOff ||
               color in ps.bucketColorsUsed ||
               ps.bucketColorsUsed.size < BUCKET_COLOR_LIMIT
           if (!allowed) {
@@ -1976,7 +2470,7 @@ class ColorPopViewModel(application: Application) : AndroidViewModel(application
     val wasColorRemaining = (ps.remainingByColor[color] ?: 0) > 0
     sounds.playPop()
     val updatedBucketSet =
-      if (usedBucketOnColor && mode != ChallengeMode.OFF) {
+      if (usedBucketOnColor && !isChallengeOff) {
         ps.bucketColorsUsed + color
       } else {
         ps.bucketColorsUsed

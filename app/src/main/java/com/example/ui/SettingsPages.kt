@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -22,33 +23,27 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.FileOpen
-import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -63,8 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -84,8 +77,6 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.engine.PageExportEngine
 import com.example.engine.RemoteCatalogSyncEngine
-import com.example.model.ChallengeMode
-import com.example.model.CustomEducationLevel
 import com.example.model.KID_AVATARS
 import com.example.model.PictureTemplate
 import com.example.ui.components.PixelPreviewCanvas
@@ -211,7 +202,7 @@ fun SettingsMenuRow(
   }
 }
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileSettingsPage(
   profileId: String = "",
@@ -220,36 +211,15 @@ fun ProfileSettingsPage(
   onNameChange: (String) -> Unit,
   selectedAvatar: String,
   onSelectAvatar: (String) -> Unit,
-  selectedMode: ChallengeMode,
-  selectedCustomLevelId: String?,
-  customLevels: List<CustomEducationLevel>,
-  onSelectLevel: (ChallengeMode, String?) -> Unit,
+  activeMixSummary: String,
   soundEnabled: Boolean,
   onToggleSound: () -> Unit,
-  canRemoveKid: Boolean,
-  onAddKidClick: () -> Unit,
-  onRequestRemoveKid: () -> Unit,
   onShareProfileClick: (() -> Unit)? = null,
   onSaveProfileFileClick: (() -> Unit)? = null,
   onImportProfileClick: (() -> Unit)? = null,
 ) {
-  var difficultyExpanded by remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
-  val activeCustomLevel =
-    remember(selectedCustomLevelId, customLevels) {
-      customLevels.firstOrNull { it.id == selectedCustomLevelId }
-    }
-  val activeLevelLabel = activeCustomLevel?.name ?: selectedMode.label
-  val activeLevelSubtitle =
-    if (activeCustomLevel != null) {
-      activeCustomLevel.description.ifBlank {
-        val topics = activeCustomLevel.topics.joinToString(", ") { it.label }
-        if (topics.isNotBlank()) topics else "Custom practice target"
-      }
-    } else {
-      selectedMode.subtitle
-    }
 
   Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
     SettingsSectionCard {
@@ -305,138 +275,38 @@ fun ProfileSettingsPage(
           }
         }
       }
-    }
-
-    SettingsSectionCard {
-      Text(
-        text = stringResource(R.string.challenge_level_label),
-        style = MaterialTheme.typography.titleLarge,
-        color = IndigoDeep,
-      )
-
-      ExposedDropdownMenuBox(
-        expanded = difficultyExpanded,
-        onExpandedChange = { difficultyExpanded = !difficultyExpanded },
-        modifier = Modifier.fillMaxWidth(),
-      ) {
-        OutlinedTextField(
-          value = activeLevelLabel,
-          onValueChange = {},
-          readOnly = true,
-          singleLine = true,
-          trailingIcon = {
-            ExposedDropdownMenuDefaults.TrailingIcon(expanded = difficultyExpanded)
-          },
-          supportingText = {
-            Text(
-              text = activeLevelSubtitle,
-              style = MaterialTheme.typography.bodyMedium,
-              color = SlateMuted,
-            )
-          },
-          shape = RoundedCornerShape(14.dp),
-          modifier =
-            Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable)
-              .fillMaxWidth()
-              .testTag("challenge_level_dropdown"),
-        )
-
-        ExposedDropdownMenu(
-          expanded = difficultyExpanded,
-          onDismissRequest = { difficultyExpanded = false },
-          containerColor = Color.White,
-        ) {
-          ChallengeMode.entries.forEach { mode ->
-            val isSelected = activeCustomLevel == null && mode == selectedMode
-            DropdownMenuItem(
-              text = {
-                Column {
-                  Text(
-                    text = mode.label,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (isSelected) IndigoPrimary else SlateInk,
-                  )
-                  Text(
-                    text = mode.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = SlateMuted,
-                  )
-                }
-              },
-              trailingIcon =
-                if (isSelected) {
-                  {
-                    Icon(
-                      imageVector = Icons.Filled.Check,
-                      contentDescription = "Selected",
-                      tint = IndigoPrimary,
-                    )
-                  }
-                } else null,
-              onClick = {
-                onSelectLevel(mode, null)
-                difficultyExpanded = false
-              },
-              modifier = Modifier.testTag("challenge_mode_${mode.key}"),
-            )
-          }
-
-          if (customLevels.isNotEmpty()) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = BorderSoft)
-            customLevels.forEach { lvl ->
-              val isSelected = activeCustomLevel?.id == lvl.id
-              val lvlSub =
-                lvl.description.ifBlank {
-                  lvl.topics.joinToString(", ") { it.label }.ifBlank { "Custom education level" }
-                }
-              DropdownMenuItem(
-                text = {
-                  Column {
-                    Text(
-                      text = lvl.name,
-                      style = MaterialTheme.typography.titleMedium,
-                      color = if (isSelected) IndigoPrimary else SlateInk,
-                    )
-                    Text(
-                      text = lvlSub,
-                      style = MaterialTheme.typography.bodyMedium,
-                      color = SlateMuted,
-                    )
-                  }
-                },
-                trailingIcon =
-                  if (isSelected) {
-                    {
-                      Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "Selected",
-                        tint = IndigoPrimary,
-                      )
-                    }
-                  } else null,
-                onClick = {
-                  onSelectLevel(ChallengeMode.PRE_K, lvl.id)
-                  difficultyExpanded = false
-                },
-                modifier = Modifier.testTag("challenge_custom_level_${lvl.id}"),
-              )
-            }
-          }
-        }
-      }
 
       Surface(
         shape = RoundedCornerShape(14.dp),
         color = Color(0xFFF8FAFC),
         border = BorderStroke(1.dp, BorderSoft),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag("profile_readonly_level_badge"),
       ) {
-        Text(
-          text = stringResource(R.string.settings_offline_note),
-          style = MaterialTheme.typography.bodyMedium,
-          color = SlateMuted,
-          modifier = Modifier.padding(12.dp),
-        )
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.School,
+            contentDescription = null,
+            tint = IndigoPrimary,
+            modifier = Modifier.size(20.dp),
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Learning Level: $activeMixSummary",
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.SemiBold,
+              color = IndigoDeep,
+            )
+            Text(
+              text = "Levels, adding players & removing players are managed in Admin → Player Settings.",
+              style = MaterialTheme.typography.bodySmall,
+              color = SlateMuted,
+            )
+          }
+        }
       }
     }
 
@@ -467,131 +337,13 @@ fun ProfileSettingsPage(
     }
 
     if (onShareProfileClick != null || onSaveProfileFileClick != null || onImportProfileClick != null) {
-      SettingsSectionCard {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-          Text(
-            text = stringResource(R.string.profile_backup_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = IndigoDeep,
-            modifier = Modifier.weight(1f),
-          )
-          if (profileId.isNotBlank()) {
-            Surface(
-              shape = RoundedCornerShape(10.dp),
-              color = IndigoContainer,
-              modifier = Modifier.testTag("settings_profile_id_badge"),
-            ) {
-              Text(
-                text = "ID #${com.example.engine.ProfileExportEngine.shortProfileCode(profileId)}",
-                style = MaterialTheme.typography.labelMedium,
-                color = IndigoDeep,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-              )
-            }
-          }
-        }
-
-        Text(
-          text =
-            if (profileStatsLabel.isNotBlank()) {
-              "$profileStatsLabel • ${stringResource(R.string.profile_backup_subtitle)}"
-            } else {
-              stringResource(R.string.profile_backup_subtitle)
-            },
-          style = MaterialTheme.typography.bodySmall,
-          color = SlateMuted,
-        )
-
-        if (onShareProfileClick != null || onSaveProfileFileClick != null) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-          ) {
-            if (onShareProfileClick != null) {
-              Button(
-                onClick = onShareProfileClick,
-                modifier =
-                  Modifier.weight(1f).height(48.dp).testTag("settings_export_share_profile_button"),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = IndigoPrimary),
-              ) {
-                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.share_profile_json), maxLines = 1, softWrap = false)
-              }
-            }
-            if (onSaveProfileFileClick != null) {
-              OutlinedButton(
-                onClick = onSaveProfileFileClick,
-                modifier =
-                  Modifier.weight(1f).height(48.dp).testTag("settings_export_save_profile_button"),
-                shape = RoundedCornerShape(14.dp),
-              ) {
-                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.save_profile_json), maxLines = 1, softWrap = false)
-              }
-            }
-          }
-        }
-
-        if (onImportProfileClick != null) {
-          OutlinedButton(
-            onClick = onImportProfileClick,
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_import_profile_button"),
-            shape = RoundedCornerShape(14.dp),
-          ) {
-            Icon(Icons.Filled.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("${stringResource(R.string.import_profile_json)} (.json)", maxLines = 1, softWrap = false)
-          }
-        }
-      }
-    }
-
-    SettingsSectionCard {
-      Text(
-        text = "Manage Kids",
-        style = MaterialTheme.typography.titleMedium,
-        color = IndigoDeep,
+      ProfileBackupCard(
+        profileId = profileId,
+        profileStatsLabel = profileStatsLabel,
+        onShareProfileClick = onShareProfileClick,
+        onSaveProfileFileClick = onSaveProfileFileClick,
+        onImportProfileClick = onImportProfileClick,
       )
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Button(
-          onClick = onAddKidClick,
-          modifier = Modifier.weight(1f).height(48.dp).testTag("settings_add_kid_button"),
-          shape = RoundedCornerShape(14.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = IndigoContainer,
-              contentColor = IndigoDeep,
-            ),
-        ) {
-          Text("+ Add kid", maxLines = 1, softWrap = false)
-        }
-
-        if (canRemoveKid) {
-          Button(
-            onClick = onRequestRemoveKid,
-            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_remove_kid_button"),
-            shape = RoundedCornerShape(14.dp),
-            colors =
-              ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFFEE2E2),
-                contentColor = Color(0xFF991B1B),
-              ),
-          ) {
-            Text("Remove kid", maxLines = 1, softWrap = false)
-          }
-        }
-      }
     }
   }
 }
@@ -662,7 +414,73 @@ fun AdminUnlockedBar(
 }
 
 @Composable
-fun ServerSettingsPage(
+fun PublishStatusBanner(
+  syncState: SyncSettingsUiState,
+  modifier: Modifier = Modifier,
+) {
+  val showProgress = syncState.isPublishing
+  val showError = !syncState.isPublishing && syncState.lastPublishIsError && syncState.lastPublishStatus.isNotBlank()
+
+  AnimatedVisibility(visible = showProgress || showError, modifier = modifier.fillMaxWidth()) {
+    if (showProgress) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = IndigoContainer,
+        border = BorderStroke(1.dp, IndigoPrimary.copy(alpha = 0.35f)),
+        modifier = Modifier.fillMaxWidth().testTag("admin_inline_publish_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          CircularProgressIndicator(
+            modifier = Modifier.size(16.dp),
+            strokeWidth = 2.dp,
+            color = IndigoPrimary,
+          )
+          val progressSuffix =
+            if (syncState.publishProgressText.isNotBlank()) " (${syncState.publishProgressText})" else ""
+          Text(
+            text = "Publishing to GitHub$progressSuffix…",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = IndigoDeep,
+          )
+        }
+      }
+    } else if (showError) {
+      Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFFEF2F2),
+        border = BorderStroke(1.dp, CoralError.copy(alpha = 0.5f)),
+        modifier = Modifier.fillMaxWidth().testTag("admin_inline_publish_error_banner"),
+      ) {
+        Row(
+          modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Filled.Warning,
+            contentDescription = null,
+            tint = CoralError,
+            modifier = Modifier.size(18.dp),
+          )
+          Text(
+            text = syncState.lastPublishStatus,
+            style = MaterialTheme.typography.bodySmall,
+            color = Color(0xFF991B1B),
+            modifier = Modifier.weight(1f),
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun AdminServerCard(
   syncState: SyncSettingsUiState,
   syncUrl: String,
   onSyncUrlChange: (String) -> Unit,
@@ -670,29 +488,183 @@ fun ServerSettingsPage(
   onWifiOnlyChange: (Boolean) -> Unit,
   patInput: String,
   onPatInputChange: (String) -> Unit,
-  publishFolder: String,
-  onPublishFolderChange: (String) -> Unit,
   onSaveConfig: () -> Unit,
   onClearToken: () -> Unit,
-  onSyncNow: () -> Unit,
-  onChangePin: () -> Unit,
-  onLockAdmin: () -> Unit,
 ) {
   var showPatPlain by remember { mutableStateOf(false) }
+  var showCustomUrl by remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
   val keyboardController = LocalSoftwareKeyboardController.current
-  val folderFocus = remember { FocusRequester() }
 
-  Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    AdminUnlockedBar(onChangePin = onChangePin, onLockAdmin = onLockAdmin, showChangePin = true)
+  SettingsSectionCard(modifier = Modifier.testTag("admin_card_server")) {
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Filled.CloudSync, contentDescription = null, tint = IndigoPrimary)
+        Text(
+          text = "Server",
+          style = MaterialTheme.typography.titleLarge,
+          color = IndigoDeep,
+        )
+      }
 
-    SettingsSectionCard {
-      Text(
-        text = "GitHub Server & Sync",
-        style = MaterialTheme.typography.titleLarge,
-        color = IndigoDeep,
+      if (syncState.hasPublishToken) {
+        Surface(
+          shape = RoundedCornerShape(10.dp),
+          color = EmeraldSuccess.copy(alpha = 0.14f),
+        ) {
+          Text(
+            text = "Token ready",
+            style = MaterialTheme.typography.labelMedium,
+            color = EmeraldSuccess,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+          )
+        }
+      }
+    }
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Wi-Fi only auto-updates",
+          style = MaterialTheme.typography.titleSmall,
+          color = SlateInk,
+        )
+        Text(
+          text = "Always playable offline once synced",
+          style = MaterialTheme.typography.bodySmall,
+          color = SlateMuted,
+        )
+      }
+      Switch(
+        checked = wifiOnlyAutoSync,
+        onCheckedChange = { checked ->
+          onWifiOnlyChange(checked)
+        },
+        modifier = Modifier.testTag("settings_wifi_only_switch"),
       )
+    }
 
+    HorizontalDivider(color = BorderSoft)
+
+    Text(
+      text =
+        if (syncState.hasPublishToken) {
+          "Developer token saved (${syncState.maskedPublishToken}). Kids' tablets stay read-only without a token."
+        } else {
+          "Add a GitHub developer token (PAT) to push levels, questions, and coloring pages from this device."
+        },
+      style = MaterialTheme.typography.bodySmall,
+      color = SlateMuted,
+    )
+
+    OutlinedTextField(
+      value = patInput,
+      onValueChange = onPatInputChange,
+      label = {
+        Text(
+          if (syncState.hasPublishToken) "Replace Developer Token (PAT)"
+          else stringResource(R.string.github_pat_label)
+        )
+      },
+      placeholder = { Text("github_pat_...") },
+      singleLine = true,
+      keyboardOptions =
+        KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+      keyboardActions =
+        KeyboardActions(
+          onDone = {
+            keyboardController?.hide()
+            focusManager.clearFocus(force = true)
+            onSaveConfig()
+          },
+        ),
+      visualTransformation =
+        if (showPatPlain) VisualTransformation.None else PasswordVisualTransformation(),
+      trailingIcon = {
+        IconButton(onClick = { showPatPlain = !showPatPlain }) {
+          Icon(
+            imageVector =
+              if (showPatPlain) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+            contentDescription = if (showPatPlain) "Hide token" else "Show token",
+          )
+        }
+      },
+      modifier = Modifier.fillMaxWidth().testTag("admin_github_pat_input"),
+      shape = RoundedCornerShape(14.dp),
+    )
+
+    Row(
+      modifier = Modifier.fillMaxWidth(),
+      horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Button(
+        onClick = onSaveConfig,
+        modifier = Modifier.weight(1f).height(48.dp).testTag("admin_save_token_button"),
+        shape = RoundedCornerShape(14.dp),
+        colors =
+          ButtonDefaults.buttonColors(
+            containerColor = IndigoContainer,
+            contentColor = IndigoDeep,
+          ),
+      ) {
+        Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+          text = if (patInput.isNotBlank()) "Save Token" else "Save Server",
+          maxLines = 1,
+          softWrap = false,
+        )
+      }
+
+      if (syncState.hasPublishToken) {
+        OutlinedButton(
+          onClick = onClearToken,
+          modifier = Modifier.height(48.dp).testTag("admin_clear_token_button"),
+          shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 14.dp),
+        ) {
+          Icon(
+            Icons.Filled.Delete,
+            contentDescription = null,
+            tint = CoralError,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(4.dp))
+          Text("Clear", color = CoralError, maxLines = 1, softWrap = false)
+        }
+      }
+    }
+
+    TextButton(
+      onClick = { showCustomUrl = !showCustomUrl },
+      contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+      modifier = Modifier.testTag("admin_toggle_server_url"),
+    ) {
+      Icon(
+        imageVector = if (showCustomUrl) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+        contentDescription = null,
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(modifier = Modifier.width(4.dp))
+      Text(
+        text = if (showCustomUrl) "Hide custom server URL" else "Custom server URL (optional)",
+        style = MaterialTheme.typography.labelLarge,
+      )
+    }
+
+    AnimatedVisibility(visible = showCustomUrl) {
       OutlinedTextField(
         value = syncUrl,
         onValueChange = onSyncUrlChange,
@@ -706,181 +678,13 @@ fun ServerSettingsPage(
             onDone = {
               keyboardController?.hide()
               focusManager.clearFocus(force = true)
+              onSaveConfig()
             },
           ),
         modifier = Modifier.fillMaxWidth().testTag("settings_sync_url_input"),
         shape = RoundedCornerShape(14.dp),
       )
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Wi-Fi only auto-updates",
-            style = MaterialTheme.typography.titleSmall,
-            color = SlateInk,
-          )
-          Text(
-            text = "Always playable offline once synced",
-            style = MaterialTheme.typography.bodySmall,
-            color = SlateMuted,
-          )
-        }
-        Switch(
-          checked = wifiOnlyAutoSync,
-          onCheckedChange = onWifiOnlyChange,
-          modifier = Modifier.testTag("settings_wifi_only_switch"),
-        )
-      }
-
-      Button(
-        onClick = onSyncNow,
-        enabled = !syncState.isSyncing && !syncState.isPublishing,
-        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_sync_now_button"),
-        shape = RoundedCornerShape(14.dp),
-      ) {
-        if (syncState.isSyncing) {
-          CircularProgressIndicator(
-            modifier = Modifier.size(18.dp),
-            strokeWidth = 2.dp,
-            color = Color.White,
-          )
-        } else {
-          Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(stringResource(R.string.sync_now), maxLines = 1, softWrap = false)
-      }
     }
-
-    SettingsSectionCard {
-      Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-      ) {
-        Icon(Icons.Filled.FolderOpen, contentDescription = null, tint = IndigoPrimary)
-        Text(
-          text = "Backup & Publishing Location",
-          style = MaterialTheme.typography.titleLarge,
-          color = IndigoDeep,
-        )
-      }
-
-      Text(
-        text =
-          if (syncState.hasPublishToken) {
-            "Token saved on this device (${syncState.maskedPublishToken}). Kids' tablets stay read-only."
-          } else {
-            "Add a GitHub Fine-grained PAT scoped to NumberByColor (Contents: Read & Write) to push pages and questions straight from this device."
-          },
-        style = MaterialTheme.typography.bodyMedium,
-        color = SlateMuted,
-      )
-
-      OutlinedTextField(
-        value = patInput,
-        onValueChange = onPatInputChange,
-        label = {
-          Text(
-            if (syncState.hasPublishToken) "Replace GitHub Token (PAT)"
-            else stringResource(R.string.github_pat_label)
-          )
-        },
-        placeholder = { Text("github_pat_...") },
-        singleLine = true,
-        keyboardOptions =
-          KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
-        keyboardActions = KeyboardActions(onNext = { folderFocus.requestFocus() }),
-        visualTransformation =
-          if (showPatPlain) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-          IconButton(onClick = { showPatPlain = !showPatPlain }) {
-            Icon(
-              imageVector =
-                if (showPatPlain) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-              contentDescription = if (showPatPlain) "Hide token" else "Show token",
-            )
-          }
-        },
-        modifier = Modifier.fillMaxWidth().testTag("admin_github_pat_input"),
-        shape = RoundedCornerShape(14.dp),
-      )
-
-      val normalizedFolder = publishFolder.trim('/').ifBlank { "root" }
-      OutlinedTextField(
-        value = publishFolder,
-        onValueChange = onPublishFolderChange,
-        label = { Text(stringResource(R.string.admin_folder_label)) },
-        placeholder = { Text("pages") },
-        supportingText = {
-          Text(
-            "Pages publish to $normalizedFolder/<id>.colorpop.json • Levels to $normalizedFolder/levels/<id>.level.json • Questions to $normalizedFolder/questions/<id>.question.json"
-          )
-        },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions =
-          KeyboardActions(
-            onDone = {
-              keyboardController?.hide()
-              focusManager.clearFocus(force = true)
-              onSaveConfig()
-            },
-          ),
-        modifier =
-          Modifier.fillMaxWidth()
-            .focusRequester(folderFocus)
-            .testTag("admin_publish_folder_input"),
-        shape = RoundedCornerShape(14.dp),
-      )
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-      ) {
-        Button(
-          onClick = onSaveConfig,
-          modifier = Modifier.weight(1f).height(48.dp).testTag("admin_save_token_button"),
-          shape = RoundedCornerShape(14.dp),
-          colors =
-            ButtonDefaults.buttonColors(
-              containerColor = IndigoContainer,
-              contentColor = IndigoDeep,
-            ),
-        ) {
-          Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(
-            text = if (patInput.isNotBlank()) "Save Token" else "Save Config",
-            maxLines = 1,
-            softWrap = false,
-          )
-        }
-
-        if (syncState.hasPublishToken) {
-          OutlinedButton(
-            onClick = onClearToken,
-            modifier = Modifier.height(48.dp).testTag("admin_clear_token_button"),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-          ) {
-            Icon(
-              Icons.Filled.Delete,
-              contentDescription = null,
-              tint = CoralError,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text("Clear", color = CoralError, maxLines = 1, softWrap = false)
-          }
-        }
-      }
-    }
-
-    SyncStatusCard(syncState = syncState)
   }
 }
 
@@ -889,10 +693,8 @@ fun PagesSettingsPage(
   syncState: SyncSettingsUiState,
   publishableTemplates: List<PictureTemplate>,
   syncedTemplates: List<PictureTemplate>,
-  onSyncNow: () -> Unit,
   onPublishTemplate: (PictureTemplate) -> Unit,
   onPublishAll: (List<PictureTemplate>) -> Unit,
-  onLockAdmin: () -> Unit,
 ) {
   val publishableIds = remember(publishableTemplates) { publishableTemplates.mapTo(mutableSetOf()) { it.id } }
   val upToDatePages =
@@ -900,71 +702,56 @@ fun PagesSettingsPage(
       syncedTemplates.filter { it.id !in publishableIds }
     }
 
-  Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-    AdminUnlockedBar(onChangePin = {}, onLockAdmin = onLockAdmin, showChangePin = false)
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    PublishStatusBanner(syncState = syncState)
 
     SettingsSectionCard {
-      Text(
-        text = "Custom & Synced Coloring Pages",
-        style = MaterialTheme.typography.titleLarge,
-        color = IndigoDeep,
-      )
-
       Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
       ) {
-        OutlinedButton(
-          onClick = onSyncNow,
-          enabled = !syncState.isSyncing && !syncState.isPublishing,
-          modifier = Modifier.weight(1f).height(48.dp).testTag("settings_sync_now_button"),
-          shape = RoundedCornerShape(14.dp),
-          contentPadding = PaddingValues(horizontal = 10.dp),
-        ) {
-          if (syncState.isSyncing) {
-            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-          } else {
-            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-          }
-          Spacer(modifier = Modifier.width(6.dp))
-          Text(stringResource(R.string.sync_now), maxLines = 1, softWrap = false)
-        }
+        Text(
+          text = "Custom & Synced Coloring Pages",
+          style = MaterialTheme.typography.titleLarge,
+          color = IndigoDeep,
+          modifier = Modifier.weight(1f),
+        )
+      }
 
-        if (publishableTemplates.isNotEmpty()) {
-          Button(
-            onClick = { onPublishAll(publishableTemplates) },
-            enabled = !syncState.isPublishing && !syncState.isSyncing,
-            modifier = Modifier.weight(1f).height(48.dp).testTag("admin_publish_all_button"),
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 10.dp),
-          ) {
-            if (syncState.isPublishingAll) {
-              CircularProgressIndicator(
-                modifier = Modifier.size(16.dp),
-                strokeWidth = 2.dp,
-                color = Color.White,
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(
-                text = syncState.publishProgressText.ifBlank { "Publishing…" },
-                maxLines = 1,
-                softWrap = false,
-              )
-            } else {
-              Icon(
-                Icons.Filled.CloudUpload,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text(
-                text = "${stringResource(R.string.publish_all)} (${publishableTemplates.size})",
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-              )
-            }
+      if (publishableTemplates.isNotEmpty()) {
+        Button(
+          onClick = { onPublishAll(publishableTemplates) },
+          enabled = !syncState.isPublishing && !syncState.isSyncing,
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("admin_publish_all_button"),
+          shape = RoundedCornerShape(14.dp),
+          contentPadding = PaddingValues(horizontal = 12.dp),
+        ) {
+          if (syncState.isPublishingAll && syncState.publishingTemplateId != null) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(16.dp),
+              strokeWidth = 2.dp,
+              color = Color.White,
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = syncState.publishProgressText.ifBlank { "Publishing…" },
+              maxLines = 1,
+              softWrap = false,
+            )
+          } else {
+            Icon(
+              Icons.Filled.CloudUpload,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+              text = "${stringResource(R.string.publish_all)} (${publishableTemplates.size})",
+              maxLines = 1,
+              softWrap = false,
+              overflow = TextOverflow.Ellipsis,
+            )
           }
         }
       }
@@ -978,7 +765,7 @@ fun PagesSettingsPage(
         ) {
           Text(
             text =
-              "No edited, custom, or synced pages yet. Edit any page or draw a new one from the home gallery, then push or sync it here.",
+              "No edited, custom, or synced pages yet. Edit any page or draw a new one from the home gallery, then push or sync it from Admin.",
             style = MaterialTheme.typography.bodyMedium,
             color = SlateMuted,
             modifier = Modifier.padding(14.dp),
@@ -1134,8 +921,6 @@ fun PagesSettingsPage(
         }
       }
     }
-
-    SyncStatusCard(syncState = syncState)
   }
 }
 
@@ -1148,10 +933,18 @@ fun SyncStatusCard(syncState: SyncSettingsUiState) {
     }
   val hasAnyCached =
     syncState.syncedCount > 0 || syncState.syncedLevelsCount > 0 || syncState.syncedQuestionsCount > 0
+  val pendingSummaryText =
+    if (syncState.totalPendingPushCount > 0) {
+      "${syncState.pendingLevelsCount} level(s), ${syncState.pendingQuestionsCount} question(s), ${syncState.pendingPagesCount} page(s)"
+    } else {
+      "0 local items waiting to push"
+    }
   val fullStatusCopyText =
     buildString {
       append("Sync: ")
       append(syncDisplay)
+      append("\nTo push: ")
+      append(pendingSummaryText)
       if (hasAnyCached && syncState.lastSyncStatus.isNotBlank()) {
         append("\nCached offline: ")
         append(syncState.syncedCount)
@@ -1177,14 +970,15 @@ fun SyncStatusCard(syncState: SyncSettingsUiState) {
       syncState.lastSyncStatus.contains("error", ignoreCase = true) ||
       syncState.lastSyncStatus.contains("HTTP 4", ignoreCase = true) ||
       syncState.lastSyncStatus.contains("HTTP 5", ignoreCase = true)
+  val isError = isSyncError || syncState.lastPublishIsError
 
   Surface(
     shape = RoundedCornerShape(18.dp),
-    color = if (isSyncError) Color(0xFFFEF2F2) else Color.White,
+    color = if (isError) Color(0xFFFEF2F2) else Color.White,
     border =
       BorderStroke(
         width = 1.5.dp,
-        color = if (isSyncError) CoralError.copy(alpha = 0.4f) else BorderSoft,
+        color = if (isError) CoralError.copy(alpha = 0.4f) else BorderSoft,
       ),
     modifier = Modifier.fillMaxWidth().testTag("admin_status_card"),
   ) {
@@ -1200,7 +994,7 @@ fun SyncStatusCard(syncState: SyncSettingsUiState) {
         Text(
           text = "Status",
           style = MaterialTheme.typography.titleMedium,
-          color = if (isSyncError) CoralError else IndigoDeep,
+          color = if (isError) CoralError else IndigoDeep,
         )
         TextButton(
           onClick = { clipboardManager.setText(AnnotatedString(fullStatusCopyText)) },
@@ -1224,6 +1018,12 @@ fun SyncStatusCard(syncState: SyncSettingsUiState) {
             style = MaterialTheme.typography.bodySmall,
             color = if (isSyncError) CoralError else SlateInk,
           )
+          Text(
+            text = "To push: $pendingSummaryText",
+            style = MaterialTheme.typography.bodySmall,
+            color = if (syncState.totalPendingPushCount > 0) IndigoDeep else SlateMuted,
+            fontWeight = if (syncState.totalPendingPushCount > 0) FontWeight.SemiBold else FontWeight.Normal,
+          )
           if (hasAnyCached && syncState.lastSyncStatus.isNotBlank()) {
             val cachedLvlPart =
               if (syncState.syncedLevelsCount > 0) ", ${syncState.syncedLevelsCount} level(s)" else ""
@@ -1243,7 +1043,7 @@ fun SyncStatusCard(syncState: SyncSettingsUiState) {
             Text(
               text = "Publish: ${syncState.lastPublishStatus}",
               style = MaterialTheme.typography.bodySmall,
-              color = SlateInk,
+              color = if (syncState.lastPublishIsError) CoralError else SlateInk,
             )
           }
         }

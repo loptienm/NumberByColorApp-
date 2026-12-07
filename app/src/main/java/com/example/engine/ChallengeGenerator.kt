@@ -4,6 +4,7 @@ import com.example.model.ChallengeMode
 import com.example.model.CustomEducationLevel
 import com.example.model.CustomQuestion
 import com.example.model.PracticeTopic
+import com.example.model.includedPracticeTopics
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -287,88 +288,114 @@ object ChallengeGenerator {
         )
     }
 
+  private fun generatorsForMode(mode: ChallengeMode): List<() -> ChallengeQuestion> =
+    when (mode) {
+      ChallengeMode.PRE_K,
+      ChallengeMode.OFF ->
+        listOf(
+          { qMissingNumber(6, 4) },
+          { qMissingNumber(5, 5) },
+          { qNextNumber(6, 3) },
+          { qCountdown(maxStart = 6, len = 4) },
+          { qCount(maxCount = 9) },
+          ::qPreKEmojiAddition,
+          ::qPreKNumberAddition,
+          { qMissingLetterInWord(longerOnly = false) },
+          { qMissingLetterInWord(longerOnly = true) },
+          ::qMissingTwoLettersInWord,
+          { qLetterSequence(5) },
+          { qPattern(PatternStyle.AB) },
+          { qPattern(PatternStyle.AAB) },
+          { qPattern(PatternStyle.ABB) },
+          ::qPatternMissingMiddle,
+          ::qShapePattern,
+        )
+      ChallengeMode.KINDER ->
+        listOf(
+          { qMissingNumber(14, 5) },
+          { qNextNumber(14, 4) },
+          { qCountdown(maxStart = 15, len = 5) },
+          ::qSkipCount,
+          { qAdd(1, 9, 1, 9) },
+          { qSub(8, 18) },
+          { qLetterSequence(5) },
+          { qPattern(PatternStyle.AAB) },
+          { qPattern(PatternStyle.ABB) },
+          ::qPatternMissingMiddle,
+          ::qShapePattern,
+          { qMissingLetterInWord(longerOnly = true) },
+          ::qMissingTwoLettersInWord,
+          { qSpanishWord(easyOnly = true) },
+          { qSpanishSentence(easyOnly = true) },
+        )
+      ChallengeMode.OLDER ->
+        listOf(
+          { qAdd(23, 89, 12, 69) },
+          { qSub(40, 99) },
+          ::qMultiply,
+          ::qDivide,
+          ::qMissingFactor,
+          ::qFraction,
+          ::qRound,
+          ::qWordProblem,
+          { qSpanishWord(easyOnly = false) },
+          { qSpanishSentence(easyOnly = false) },
+          ::qSpanishFill,
+        )
+    }
+
   fun nextQuestion(
     mode: ChallengeMode,
     customQuestions: List<CustomQuestion> = emptyList(),
     customLevel: CustomEducationLevel? = null,
+  ): ChallengeQuestion =
+    nextQuestion(
+      modes = if (mode == ChallengeMode.OFF || customLevel != null) emptySet() else setOf(mode),
+      topics = emptySet(),
+      customQuestions = customQuestions,
+      customLevels = listOfNotNull(customLevel),
+    )
+
+  fun nextQuestion(
+    modes: Set<ChallengeMode>,
+    topics: Set<PracticeTopic> = emptySet(),
+    customQuestions: List<CustomQuestion> = emptyList(),
+    customLevels: List<CustomEducationLevel> = emptyList(),
   ): ChallengeQuestion {
-    val builtInGenerators: List<() -> ChallengeQuestion> =
-      if (customLevel != null && mode != ChallengeMode.OFF && customLevel.topics.isNotEmpty()) {
-        customLevel.topics.flatMap { generatorsForTopic(it) }
-      } else {
-        when (mode) {
-          ChallengeMode.PRE_K,
-          ChallengeMode.OFF ->
-            listOf(
-              { qMissingNumber(6, 4) },
-              { qMissingNumber(5, 5) },
-              { qNextNumber(6, 3) },
-              { qCountdown(maxStart = 6, len = 4) },
-              { qCount(maxCount = 9) },
-              ::qPreKEmojiAddition,
-              ::qPreKNumberAddition,
-              { qMissingLetterInWord(longerOnly = false) },
-              { qMissingLetterInWord(longerOnly = true) },
-              ::qMissingTwoLettersInWord,
-              { qLetterSequence(5) },
-              { qPattern(PatternStyle.AB) },
-              { qPattern(PatternStyle.AAB) },
-              { qPattern(PatternStyle.ABB) },
-              ::qPatternMissingMiddle,
-              ::qShapePattern,
-            )
-          ChallengeMode.KINDER ->
-            listOf(
-              { qMissingNumber(14, 5) },
-              { qNextNumber(14, 4) },
-              { qCountdown(maxStart = 15, len = 5) },
-              ::qSkipCount,
-              { qAdd(1, 9, 1, 9) },
-              { qSub(8, 18) },
-              { qLetterSequence(5) },
-              { qPattern(PatternStyle.AAB) },
-              { qPattern(PatternStyle.ABB) },
-              ::qPatternMissingMiddle,
-              ::qShapePattern,
-              { qMissingLetterInWord(longerOnly = true) },
-              ::qMissingTwoLettersInWord,
-              { qSpanishWord(easyOnly = true) },
-              { qSpanishSentence(easyOnly = true) },
-            )
-          ChallengeMode.OLDER ->
-            listOf(
-              { qAdd(23, 89, 12, 69) },
-              { qSub(40, 99) },
-              ::qMultiply,
-              ::qDivide,
-              ::qMissingFactor,
-              ::qFraction,
-              ::qRound,
-              ::qWordProblem,
-              { qSpanishWord(easyOnly = false) },
-              { qSpanishSentence(easyOnly = false) },
-              ::qSpanishFill,
-            )
-        }
-      }
+    val activeModes = modes.filter { it != ChallengeMode.OFF }.toSet()
+    val activeCustomIds = customLevels.map { it.id }.toSet()
+    val combinedTopics = (topics + customLevels.flatMap { it.topics }).toSet()
+
+    val modeGenerators = activeModes.flatMap { generatorsForMode(it) }
+    val topicGenerators = combinedTopics.flatMap { generatorsForTopic(it) }
+    val builtInGenerators =
+      (modeGenerators + topicGenerators).ifEmpty { generatorsForMode(ChallengeMode.PRE_K) }
 
     val validCustom =
       customQuestions.filter { q ->
         q.prompt.isNotBlank() && q.correctAnswer.isNotBlank() && q.wrongAnswers.isNotEmpty()
       }
+    val activeEffectiveTopics =
+      (combinedTopics + activeModes.flatMap { it.includedPracticeTopics() }).toSet()
     val matchingCustom =
-      if (customLevel != null && mode != ChallengeMode.OFF) {
-        validCustom.filter { customLevel.id in it.customLevelIds }
-      } else {
-        validCustom.filter { mode in it.levels }
+      validCustom.filter { q ->
+        q.levels.any { it in activeModes } ||
+          q.topics.any { it in activeEffectiveTopics } ||
+          q.customLevelIds.any { it in activeCustomIds }
       }
 
+    val customOnlyMode =
+      activeModes.isEmpty() &&
+        combinedTopics.isEmpty() &&
+        customLevels.isNotEmpty() &&
+        matchingCustom.isNotEmpty()
+
     fun pickCandidate(): ChallengeQuestion {
-      if (customLevel != null && mode != ChallengeMode.OFF && customLevel.topics.isEmpty() && matchingCustom.isNotEmpty()) {
+      if (customOnlyMode) {
         return matchingCustom.random().toChallengeQuestion()
       }
       if (matchingCustom.isNotEmpty()) {
-        // Give custom questions a strong, balanced chance (up to ~40%-45%) so kids encounter them naturally.
+        // Give custom questions a strong, balanced chance (up to ~45%) so kids encounter them naturally.
         val customChance = min(0.45f, 0.18f + matchingCustom.size * 0.06f)
         if (Random.nextFloat() < customChance) {
           return matchingCustom.random().toChallengeQuestion()

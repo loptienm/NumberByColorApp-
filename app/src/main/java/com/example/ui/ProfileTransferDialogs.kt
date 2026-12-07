@@ -189,7 +189,7 @@ fun ProfileImportConfirmationDialog(
                 )
                 Text(
                   text =
-                    "${bundle.profile.challengeMode.label} • ${if (bundle.profile.soundEnabled) "Sound on" else "Muted"}",
+                    "${bundle.profile.levelSummaryLabel(bundle.customLevels)} • ${if (bundle.profile.soundEnabled) "Sound on" else "Muted"}",
                   style = MaterialTheme.typography.bodySmall,
                   color = SlateMuted,
                 )

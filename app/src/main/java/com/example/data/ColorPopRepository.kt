@@ -63,16 +63,7 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
 
   val profilesFlow: Flow<List<KidProfile>> =
     profileDao.observeProfiles().map { list ->
-      list.map { entity ->
-        KidProfile(
-          id = entity.id,
-          name = entity.name,
-          avatar = entity.avatar,
-          challengeMode = ChallengeMode.fromKey(entity.challengeMode),
-          soundEnabled = entity.soundEnabled,
-          customLevelId = entity.customLevelId.trim().ifBlank { null },
-        )
-      }
+      list.map { entity -> entity.toDomain() }
     }
 
   val customTemplatesFlow: Flow<List<PictureTemplate>> =
@@ -166,14 +157,29 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
   }
 
   suspend fun upsertProfile(profile: KidProfile) {
+    val effCustomIds = profile.effectiveCustomLevelIds
+    val primaryCustomId = effCustomIds.firstOrNull().orEmpty()
+    val effModes = profile.effectiveModes
+    val modesCsv =
+      when {
+        profile.isChallengeOff -> ""
+        effModes.isEmpty() -> "__none__"
+        else -> effModes.joinToString(",") { it.key }
+      }
+    val primaryModeKey =
+      if (profile.isChallengeOff) ChallengeMode.OFF.key
+      else (effModes.firstOrNull() ?: profile.challengeMode.takeIf { it != ChallengeMode.OFF } ?: ChallengeMode.PRE_K).key
     profileDao.upsertProfile(
       ProfileEntity(
         id = profile.id,
         name = profile.name,
         avatar = profile.avatar,
-        challengeMode = profile.challengeMode.key,
+        challengeMode = primaryModeKey,
         soundEnabled = profile.soundEnabled,
-        customLevelId = profile.customLevelId.orEmpty(),
+        customLevelId = primaryCustomId,
+        challengeModesCsv = modesCsv,
+        practiceTopicsCsv = profile.effectiveTopics.joinToString(",") { it.key },
+        customLevelIdsCsv = effCustomIds.joinToString(","),
       )
     )
   }
@@ -201,16 +207,7 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
 
   suspend fun exportProfileBundle(profileId: String): ProfileExportBundle? {
     val entity = profileDao.getProfilesOnce().firstOrNull { it.id == profileId } ?: return null
-    val customLevelId = entity.customLevelId.trim().ifBlank { null }
-    val profile =
-      KidProfile(
-        id = entity.id,
-        name = entity.name,
-        avatar = entity.avatar,
-        challengeMode = ChallengeMode.fromKey(entity.challengeMode),
-        soundEnabled = entity.soundEnabled,
-        customLevelId = customLevelId,
-      )
+    val profile = entity.toDomain()
     val progressRows = progressDao.getProgressOnce(profileId)
     val pages = stickerDao.getPagesOnce(profileId)
     val stickers = stickerDao.getStickersOnce(profileId)
@@ -226,22 +223,29 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
         .mapNotNull { it.toDomainOrNull() }
         .filter { it.id in referencedTemplateIds }
 
+    val referencedCustomLevelIds = profile.effectiveCustomLevelIds
     val localCustomLevels =
-      if (customLevelId != null) {
+      if (referencedCustomLevelIds.isNotEmpty()) {
         customLevelDao
           .getCustomLevelsOnce()
           .mapNotNull { it.toDomainOrNull() }
-          .filter { it.id == customLevelId }
+          .filter { it.id in referencedCustomLevelIds }
       } else {
         emptyList()
       }
 
+    val activeModes = profile.effectiveModes
+    val activeTopics = (profile.effectiveTopics + localCustomLevels.flatMap { it.topics }).toSet()
     val localCustomQuestions =
-      if (customLevelId != null) {
+      if (!profile.isChallengeOff && (referencedCustomLevelIds.isNotEmpty() || activeModes.isNotEmpty() || activeTopics.isNotEmpty())) {
         customQuestionDao
           .getCustomQuestionsOnce()
           .mapNotNull { it.toDomainOrNull() }
-          .filter { customLevelId in it.customLevelIds }
+          .filter { q ->
+            q.customLevelIds.any { it in referencedCustomLevelIds } ||
+              q.levels.any { it in activeModes } ||
+              q.topics.any { it in activeTopics }
+          }
       } else {
         emptyList()
       }
@@ -548,13 +552,14 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
         }
         .toString()
     val levelsCsv =
-      if (question.levels.isEmpty() && question.customLevelIds.isEmpty()) {
+      if (question.levels.isEmpty() && question.topics.isEmpty() && question.customLevelIds.isEmpty()) {
         ChallengeMode.PRE_K.key
       } else {
         question.levels
           .filter { it != ChallengeMode.OFF }
           .joinToString(",") { it.key }
       }
+    val topicsCsv = question.topics.joinToString(",") { it.key }
     val customLevelIdsCsv =
       question.customLevelIds
         .map { it.trim() }
@@ -570,8 +575,10 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
         correctAnswer = question.correctAnswer.trim(),
         wrongAnswersJson = wrongJson,
         levelsCsv = levelsCsv,
+        topicsCsv = topicsCsv,
         customLevelIdsCsv = customLevelIdsCsv,
         isSentence = question.isSentence,
+        questionType = question.questionType.trim(),
         version = question.version.coerceAtLeast(1),
       )
     )
@@ -593,8 +600,10 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
       custom.correctAnswer.trim() == synced.correctAnswer.trim() &&
       custom.wrongAnswersJson == synced.wrongAnswersJson &&
       custom.levelsCsv == synced.levelsCsv &&
+      custom.topicsCsv == synced.topicsCsv &&
       custom.customLevelIdsCsv == synced.customLevelIdsCsv &&
-      custom.isSentence == synced.isSentence
+      custom.isSentence == synced.isSentence &&
+      custom.questionType.trim() == synced.questionType.trim()
   }
 
   suspend fun promotePublishedQuestion(
@@ -681,6 +690,18 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
   private suspend fun migrateCustomLevelIdReferences(oldId: String, newId: String) {
     if (oldId.isBlank() || newId.isBlank() || oldId == newId) return
     profileDao.migrateCustomLevelId(oldId, newId)
+    profileDao.getProfilesOnce().forEach { p ->
+      val ids = decodeIdCsv(p.customLevelIdsCsv)
+      if (oldId in ids) {
+        val updatedIds = (ids - oldId) + newId
+        profileDao.upsertProfile(
+          p.copy(
+            customLevelId = if (p.customLevelId == oldId) newId else p.customLevelId,
+            customLevelIdsCsv = updatedIds.joinToString(","),
+          )
+        )
+      }
+    }
     customQuestionDao.getCustomQuestionsOnce().forEach { q ->
       val ids = decodeIdCsv(q.customLevelIdsCsv)
       if (oldId in ids) {
@@ -1122,6 +1143,38 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
       .mapNotNull { PracticeTopic.fromKey(it.trim()) }
       .toSet()
 
+  private fun ProfileEntity.toDomain(): KidProfile {
+    val primaryMode = ChallengeMode.fromKey(challengeMode)
+    val legacyCustomId = customLevelId.trim().ifBlank { null }
+    val customIds = (decodeIdCsv(customLevelIdsCsv) + listOfNotNull(legacyCustomId)).toSet()
+    val topics = decodeTopicsCsv(practiceTopicsCsv)
+    val modes =
+      when {
+        primaryMode == ChallengeMode.OFF -> emptySet()
+        challengeModesCsv.trim() == "__none__" -> emptySet()
+        challengeModesCsv.isNotBlank() ->
+          challengeModesCsv
+            .split(',')
+            .mapNotNull { key ->
+              ChallengeMode.entries.firstOrNull { it.key == key.trim() && it != ChallengeMode.OFF }
+            }
+            .toSet()
+        customIds.isNotEmpty() || topics.isNotEmpty() -> emptySet()
+        else -> setOf(primaryMode)
+      }
+    return KidProfile(
+      id = id,
+      name = name,
+      avatar = avatar,
+      challengeMode = primaryMode,
+      soundEnabled = soundEnabled,
+      customLevelId = legacyCustomId ?: customIds.firstOrNull(),
+      selectedModes = modes,
+      selectedTopics = topics,
+      customLevelIds = customIds,
+    )
+  }
+
   private fun CustomEducationLevelEntity.toDomainOrNull(): CustomEducationLevel? {
     if (name.isBlank()) return null
     return CustomEducationLevel(
@@ -1152,15 +1205,18 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
     val wrong = decodeJsonStringList(wrongAnswersJson)
     if (prompt.isBlank() || correctAnswer.isBlank() || wrong.isEmpty()) return null
     val customIds = decodeIdCsv(customLevelIdsCsv)
+    val topics = decodeTopicsCsv(topicsCsv)
     return CustomQuestion(
       id = id,
       prompt = prompt,
       clueItems = decodeJsonStringList(clueItemsJson),
       correctAnswer = correctAnswer,
       wrongAnswers = wrong,
-      levels = decodeLevelsCsv(levelsCsv, customIds.isNotEmpty()),
+      levels = decodeLevelsCsv(levelsCsv, customIds.isNotEmpty() || topics.isNotEmpty()),
+      topics = topics,
       customLevelIds = customIds,
       isSentence = isSentence,
+      questionType = questionType.trim(),
       version = version.coerceAtLeast(1),
       isCustom = true,
       isSyncedOfficial = false,
@@ -1171,15 +1227,18 @@ class ColorPopRepository(private val db: ColorPopDatabase, context: Context) {
     val wrong = decodeJsonStringList(wrongAnswersJson)
     if (prompt.isBlank() || correctAnswer.isBlank() || wrong.isEmpty()) return null
     val customIds = decodeIdCsv(customLevelIdsCsv)
+    val topics = decodeTopicsCsv(topicsCsv)
     return CustomQuestion(
       id = id,
       prompt = prompt,
       clueItems = decodeJsonStringList(clueItemsJson),
       correctAnswer = correctAnswer,
       wrongAnswers = wrong,
-      levels = decodeLevelsCsv(levelsCsv, customIds.isNotEmpty()),
+      levels = decodeLevelsCsv(levelsCsv, customIds.isNotEmpty() || topics.isNotEmpty()),
+      topics = topics,
       customLevelIds = customIds,
       isSentence = isSentence,
+      questionType = questionType.trim(),
       version = version.coerceAtLeast(1),
       isCustom = false,
       isSyncedOfficial = true,
